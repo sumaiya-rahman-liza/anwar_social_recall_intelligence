@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ============================================================
+#  First-run setup, inside the container.
+#
+#  Waits for MySQL, applies the three migrations if they have not
+#  been applied, creates the minimal aop_mkt the login reads, and
+#  seeds demo data if the install is empty.
+#
+#  Every step is idempotent: a restart re-runs this and changes
+#  nothing. That matters on Dokploy, where a redeploy recreates the
+#  container but keeps the database volume -- a migration that was
+#  not safe to re-run would wipe real collected data on every push.
+# ============================================================
+
+DB_HOST="${DB_HOST:-db}"
+DB_PORT="${DB_PORT:-3306}"
+DB_NAME="${DB_NAME:-anwar_social}"
+DB_USER="${DB_USER:-anwar}"
+DB_PASS="${DB_PASS:-anwar}"
+MKT_DB_NAME="${MKT_DB_NAME:-aop_mkt}"
+SEED_DEMO="${SEED_DEMO:-true}"
+DEMO_PASSWORD="${DEMO_PASSWORD:-1234567890}"
+
+say() { echo "[entrypoint] $*"; }
+
+# --ssl-verify-server-cert=0 is required, not optional.
+#
+# The client in this image is MariaDB's (Debian's default-mysql-client)
+# and the server is MySQL 8, which generates a self-signed certificate
+# on first boot. Recent MariaDB clients verify by default and refuse it
+# with "TLS/SSL error: self-signed certificate in certificate chain",
+# which surfaces here as "database never came up" and is a thoroughly
+# misleading way to spend an afternoon.
+#
+# The connection stays encrypted; only chain validation is skipped, and
+# both ends are on a private Docker network that never leaves the host.
+mysql_do() {
+  mysql --protocol=tcp --ssl-verify-server-cert=0 \
+        -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$@"
+}
+
+# ---------- write .env from the environment ----------
+# Dokploy supplies configuration as environment variables; the app
+# reads a .env file. This bridges the two rather than teaching the
+# app a second configuration mechanism.
+if [ ! -f /var/www/html/.env ]; then
+  say "writing .env"
+  cat > /var/www/html/.env <<EOF
+DB_HOST=${DB_HOST}
+DB_PORT=${DB_PORT}
+DB_NAME=${DB_NAME}
+DB_USER=${DB_USER}
+DB_PASS=${DB_PASS}
+MKT_DB_NAME=${MKT_DB_NAME}
+MKT_DB_HOST=${DB_HOST}
+MKT_DB_PORT=${DB_PORT}
+MKT_DB_USER=${DB_USER}
+MKT_DB_PASS=${DB_PASS}
+SL_KEY=${SL_KEY:-}
+YOUTUBE_API_KEY=${YOUTUBE_API_KEY:-}
+YOUTUBE_QUOTA_BUDGET=${YOUTUBE_QUOTA_BUDGET:-8000}
+IG_ACCESS_TOKEN=${IG_ACCESS_TOKEN:-}
+IG_USER_ID=${IG_USER_ID:-}
+FB_PPCA_APPROVED=${FB_PPCA_APPROVED:-false}
+FB_APP_ID=${FB_APP_ID:-}
+FB_APP_SECRET=${FB_APP_SECRET:-}
+SYNC_ON_PAGELOAD=${SYNC_ON_PAGELOAD:-true}
+REACH_CEILING=${REACH_CEILING:-60000000}
+API_TOKEN=${API_TOKEN:-}
+HTTP_TIMEOUT=${HTTP_TIMEOUT:-30}
+EOF
+  chown www-data:www-data /var/www/html/.env
+  chmod 640 /var/www/html/.env
+fi
+
+# A generated SL_KEY that lives only in storage/ is lost on the next
+# deploy, and every sealed API key with it. Generate it once, here,
+# and write it into .env so it survives.
+if ! grep -q '^SL_KEY=.\+' /var/www/html/.env; then
+  KEY="$(php -r 'echo bin2hex(random_bytes(32));')"
+  sed -i "s|^SL_KEY=.*|SL_KEY=${KEY}|" /var/www/html/.env
+  say "generated SL_KEY"
+fi
+
+# ---------- wait for MySQL ----------
+say "waiting for ${DB_HOST}:${DB_PORT}"
+for i in $(seq 1 60); do
+  if mysql_do -e "SELECT 1" >/dev/null 2>&1; then
+    say "database is up"
+    break
+  fi
+  if [ "$i" = "60" ]; then
+    say "ERROR: database never came up. Check DB_HOST/DB_USER/DB_PASS."
+    exit 1
+  fi
+  sleep 2
+done
+
+# ---------- migrations ----------
+HAS_SCHEMA=$(mysql_do -N -B "$DB_NAME" -e \
+  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_channel'" 2>/dev/null || echo 0)
+
+if [ "$HAS_SCHEMA" = "0" ]; then
+  say "applying 001_schema.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/001_schema.sql
+  say "applying 002_seed_brands.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/002_seed_brands.sql
+else
+  say "schema already present, skipping 001/002"
+fi
+
+HAS_LISTEN=$(mysql_do -N -B "$DB_NAME" -e \
+  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_opportunity'" 2>/dev/null || echo 0)
+
+if [ "$HAS_LISTEN" = "0" ]; then
+  say "applying 003_listening.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/003_listening.sql
+else
+  say "listening schema already present, skipping 003"
+fi
+
+# ---------- the logins ----------
+#
+# Auth reads aop_mkt.users so nobody gets a second password. On the
+# office network that is the real marketing database. In a container
+# there is no such thing, so a minimal stand-in is created with the
+# four unit logins. Only ever created if it does not already exist --
+# pointing MKT_DB_* at the real aop_mkt makes this a no-op.
+HAS_USERS=$(mysql_do -N -B -e \
+  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MKT_DB_NAME}' AND table_name='users'" 2>/dev/null || echo 0)
+
+if [ "$HAS_USERS" = "0" ]; then
+  say "creating stand-in ${MKT_DB_NAME} with the four unit logins"
+  HASH="$(php -r "echo password_hash('${DEMO_PASSWORD}', PASSWORD_DEFAULT);")"
+  mysql_do -e "CREATE DATABASE IF NOT EXISTS \`${MKT_DB_NAME}\` CHARACTER SET utf8mb4"
+  mysql_do "$MKT_DB_NAME" <<SQL
+CREATE TABLE IF NOT EXISTS sbu (
+  id TINYINT UNSIGNED PRIMARY KEY, code VARCHAR(20), name VARCHAR(80), short_name VARCHAR(40),
+  logo_file VARCHAR(80), accent VARCHAR(9), code_prefix VARCHAR(6),
+  status ENUM('ACTIVE','INACTIVE') DEFAULT 'ACTIVE', sort_order INT DEFAULT 0);
+INSERT IGNORE INTO sbu VALUES
+ (1,'A1POLYMER','A1 Polymer','A1 Polymer','a1.png','#0b4ea2','AP','ACTIVE',1),
+ (2,'ANCEMENT','Anwar Cement','Cement','c.png','#4b5563','AC','ACTIVE',2),
+ (3,'ANISPAT','Anwar Ispat','Ispat','i.png','#b45309','AI','ACTIVE',3),
+ (4,'ANSHEET','Anwar Cement Sheet','Cement Sheet','s.png','#0f766e','AS','ACTIVE',4);
+
+CREATE TABLE IF NOT EXISTS roles (id BIGINT UNSIGNED PRIMARY KEY, name VARCHAR(80));
+INSERT IGNORE INTO roles VALUES (1,'Head Office Admin');
+
+CREATE TABLE IF NOT EXISTS divisions (
+  id BIGINT UNSIGNED PRIMARY KEY, code VARCHAR(10), name VARCHAR(60), is_national TINYINT(1) DEFAULT 0);
+INSERT IGNORE INTO divisions VALUES (11,'NAT','National',1);
+
+CREATE TABLE IF NOT EXISTS users (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, staff_id VARCHAR(50), full_name VARCHAR(150),
+  password_hash VARCHAR(255), role_id BIGINT UNSIGNED, division_id BIGINT UNSIGNED,
+  sbu_id TINYINT UNSIGNED, is_super_admin TINYINT(1) DEFAULT 0,
+  approval_status ENUM('PENDING','APPROVED','REJECTED') DEFAULT 'PENDING',
+  status ENUM('ACTIVE','INACTIVE') DEFAULT 'ACTIVE',
+  UNIQUE KEY uq_staff_sbu (staff_id, sbu_id));
+
+INSERT IGNORE INTO users (staff_id, full_name, password_hash, role_id, division_id, sbu_id, is_super_admin, approval_status, status) VALUES
+ ('16371','A1 Polymer Marketing','${HASH}',1,11,1,1,'APPROVED','ACTIVE'),
+ ('18949','Sumaiya Rahman','${HASH}',1,11,3,1,'APPROVED','ACTIVE'),
+ ('18950','Anwar Cement Marketing','${HASH}',1,11,2,0,'APPROVED','ACTIVE'),
+ ('18951','Cement Sheet Marketing','${HASH}',1,11,4,0,'APPROVED','ACTIVE');
+SQL
+else
+  say "${MKT_DB_NAME}.users already exists, leaving it alone"
+fi
+
+# ---------- demo data ----------
+MENTIONS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_mention" 2>/dev/null || echo 0)
+if [ "$SEED_DEMO" = "true" ] && [ "$MENTIONS" = "0" ]; then
+  say "no mentions on file -- seeding demo data"
+  php /var/www/html/tools/seed_demo.php || say "demo seed failed (continuing)"
+else
+  say "mentions already present (${MENTIONS}) or SEED_DEMO=false -- not seeding"
+fi
+
+chown -R www-data:www-data /var/www/html/storage
+say "ready"
+exec "$@"

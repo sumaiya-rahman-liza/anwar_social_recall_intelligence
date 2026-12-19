@@ -1,0 +1,102 @@
+# ============================================================
+#  Anwar Social Listening -- Docker Compose
+#
+#  Works unchanged for `docker compose up` locally and as a Dokploy
+#  Compose application.
+#
+#  On Dokploy:
+#    Project -> Create Service -> Compose
+#    Repository  github.com/<owner>/anwar-social-listening
+#    Branch      main
+#    Compose     docker-compose.yml
+#    then add the domain on the `app` service, port 80.
+#
+#  The database lives in a named volume, so a redeploy keeps the
+#  data. The entrypoint's migrations are all idempotent, which is
+#  what makes that safe.
+# ============================================================
+
+services:
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: anwar_social
+      DB_USER: anwar
+      DB_PASS: ${DB_PASS:-anwar_social_pw}
+      MKT_DB_NAME: aop_mkt
+
+      # Demo data on first boot, so the screens have something in
+      # them. Set false once real collection is running, and clear
+      # what is there with `php tools/seed_demo.php --clear`.
+      SEED_DEMO: ${SEED_DEMO:-true}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-1234567890}
+
+      # The one key worth adding: YouTube is the only platform that
+      # reports fully on competitors, free and without approval.
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      YOUTUBE_QUOTA_BUDGET: ${YOUTUBE_QUOTA_BUDGET:-8000}
+
+      # Competitor Facebook needs Meta's Page Public Content Access
+      # (App Review + Business Verification). Until that is granted
+      # the endpoints return an EMPTY LIST rather than an error, so
+      # this stays false -- an empty list would record every
+      # competitor as having posted nothing.
+      FB_PPCA_APPROVED: ${FB_PPCA_APPROVED:-false}
+      FB_APP_ID: ${FB_APP_ID:-}
+      FB_APP_SECRET: ${FB_APP_SECRET:-}
+
+      IG_ACCESS_TOKEN: ${IG_ACCESS_TOKEN:-}
+      IG_USER_ID: ${IG_USER_ID:-}
+
+      # There is no scheduler in this container, so the dashboard
+      # catches up on its own -- bounded and lock-guarded.
+      SYNC_ON_PAGELOAD: ${SYNC_ON_PAGELOAD:-true}
+      API_TOKEN: ${API_TOKEN:-}
+      SL_KEY: ${SL_KEY:-}
+    volumes:
+      - app_storage:/var/www/html/storage
+    ports:
+      # Dokploy routes through Traefik and does not need this, but it
+      # makes `docker compose up` locally work out of the box.
+      - "${APP_PORT:-8080}:80"
+
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      # Half the content is Bangla written in Dhaka; the server
+      # clock has to agree with the app or every "today" is wrong.
+      - --default-time-zone=+06:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASS:-anwar_root_pw}
+      MYSQL_DATABASE: anwar_social
+      MYSQL_USER: anwar
+      MYSQL_PASSWORD: ${DB_PASS:-anwar_social_pw}
+    volumes:
+      - db_data:/var/lib/mysql
+      # Creates the aop_mkt stand-in and grants the app user on it.
+      # Runs as root, once, on first initialisation only.
+      - ./docker/db-init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      # The app's entrypoint waits on this. Without it, migrations
+      # race MySQL's own first-run initialisation and fail.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${DB_ROOT_PASS:-anwar_root_pw}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  db_data:
+  app_storage:

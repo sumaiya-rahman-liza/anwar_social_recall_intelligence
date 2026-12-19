@@ -1,0 +1,28 @@
+# Front door. public/ is the web root; everything else -- app/, bin/,
+# database/, storage/, .env -- sits above it and is unreachable.
+
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Nothing here needs pretty URLs, so the only rule is the one that
+  # keeps a missing file from listing a directory.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^(.*)$ index.php [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "same-origin"
+</IfModule>
+
+# Belt and braces: even if this directory is ever mis-rooted one level
+# up, these never get served.
+<FilesMatch "^\.env|\.sql$|\.md$|\.log$">
+  Require all denied
+</FilesMatch>
+
+Options -Indexes

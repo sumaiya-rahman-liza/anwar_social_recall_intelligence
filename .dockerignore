@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.env.local
+storage/logs/*
+storage/keys/*
+storage/.sync.lock
+**/*.log
+node_modules
