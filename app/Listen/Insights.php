@@ -176,6 +176,41 @@ final class Insights
         return [$sql, $args];
     }
 
+    /**
+     * The active unit, for the screens that do not build a full filter.
+     *
+     * PERMISSION IS NOT SELECTION, and the Action screens had the two
+     * confused. opportunities(), replyQueue(), the brief list and the
+     * channel worklist were all scoped by `Auth::scope()` -- the units a
+     * person MAY see -- and nothing else. Head office has an empty
+     * scope, meaning "all four", so for the people who actually use the
+     * slider those screens were byte-identical under every unit: the
+     * Ispat reply queue held Polymer's pipe comments and the Cement
+     * worklist listed every rebar channel in the register.
+     *
+     * Unit.php's own header states the distinction; these call sites
+     * just never applied it. The permission scope is kept as well --
+     * narrowing to a unit must not widen what somebody may read.
+     */
+    private static function activeUnit(): int
+    {
+        return class_exists('Unit') ? Unit::id() : 0;
+    }
+
+    /**
+     * Limit a table carrying its own sbu_id to the active unit.
+     *
+     * sbu_id IS NULL means group-wide and belongs to every unit, the
+     * same convention as sl_ai_audit and sl_ai_question.
+     *
+     * @return array{0:string,1:array}
+     */
+    private static function unitScope(string $a, int $unit): array
+    {
+        if ($unit <= 0) return ['', []];
+        return [" AND ($a.sbu_id IS NULL OR $a.sbu_id = ?)", [$unit]];
+    }
+
     /** Percentage change, null when the base is zero (not "+100%"). */
     public static function delta(?float $now, ?float $before): ?float
     {
@@ -393,27 +428,80 @@ final class Insights
               ORDER BY conversations DESC, engagement DESC LIMIT " . max(1, $limit), $a);
     }
 
+    /**
+     * Press coverage is scoped to the unit, like everything else.
+     *
+     * A story is attached to the brand it is about, so the same walk
+     * through sl_brand_market that `where()` does for a mention works
+     * here -- a competitor belongs to every unit whose market it
+     * competes in.
+     *
+     * This was missing. media(), mediaDaily() and the story list all
+     * filtered on date alone, so the Media screen showed byte-identical
+     * figures under all four units: Ispat's reader saw ACI's branded-
+     * goods coverage and Cement's reader saw rebar. It took `$f`, which
+     * carries the unit, and ignored it.
+     *
+     * Stories with brand_id NULL are kept. An untagged story is a gap in
+     * tagging, not a story belonging to nobody, and dropping it would
+     * quietly shrink the totals.
+     *
+     * @return array{0:string,1:array} [fragment, args] for alias `s`
+     */
+    private static function mediaWhere(array $f): array
+    {
+        $sql  = " AND s.published_at >= ? AND s.published_at < (? + INTERVAL 1 DAY)";
+        $args = [$f['from'], $f['to']];
+
+        $unit = (int)($f['unit'] ?? 0);
+        if ($unit > 0) {
+            $sql .= " AND (s.brand_id IS NULL OR EXISTS (
+                            SELECT 1 FROM sl_brand b2
+                             WHERE b2.id = s.brand_id
+                               AND (b2.sbu_id = ? OR EXISTS (
+                                     SELECT 1 FROM sl_brand_market bm
+                                       JOIN sl_market mk ON mk.id = bm.market_id
+                                      WHERE bm.brand_id = b2.id AND mk.sbu_id = ?))))";
+            $args[] = $unit;
+            $args[] = $unit;
+        }
+        return [$sql, $args];
+    }
+
     public static function media(array $f): array
     {
-        $rows = Db::rows(
+        [$w, $a] = self::mediaWhere($f);
+        return Db::rows(
             "SELECT o.id, o.name, o.kind,
                     COUNT(*) stories,
                     SUM(s.sentiment='POS') pos, SUM(s.sentiment='NEU') neu, SUM(s.sentiment='NEG') neg
                FROM sl_media_story s JOIN sl_media_outlet o ON o.id = s.outlet_id
-              WHERE s.published_at >= ? AND s.published_at < (? + INTERVAL 1 DAY)
-              GROUP BY o.id, o.name, o.kind ORDER BY stories DESC",
-            [$f['from'], $f['to']]);
-        return $rows;
+              WHERE 1=1 $w
+              GROUP BY o.id, o.name, o.kind ORDER BY stories DESC", $a);
     }
 
     public static function mediaDaily(array $f): array
     {
+        [$w, $a] = self::mediaWhere($f);
         return Db::rows(
             "SELECT DATE(s.published_at) d,
                     SUM(s.sentiment='POS') pos, SUM(s.sentiment='NEU') neu, SUM(s.sentiment='NEG') neg
                FROM sl_media_story s
-              WHERE s.published_at >= ? AND s.published_at < (? + INTERVAL 1 DAY)
-              GROUP BY DATE(s.published_at) ORDER BY d", [$f['from'], $f['to']]);
+              WHERE 1=1 $w
+              GROUP BY DATE(s.published_at) ORDER BY d", $a);
+    }
+
+    /** The story list under the charts, scoped the same way. */
+    public static function mediaStories(array $f, int $limit = 40): array
+    {
+        [$w, $a] = self::mediaWhere($f);
+        return Db::rows(
+            "SELECT s.*, o.name AS outlet, o.kind, b.name AS brand_name
+               FROM sl_media_story s
+               JOIN sl_media_outlet o ON o.id = s.outlet_id
+               LEFT JOIN sl_brand b ON b.id = s.brand_id
+              WHERE 1=1 $w
+              ORDER BY s.published_at DESC LIMIT " . max(1, $limit), $a);
     }
 
     /* ============================================================
@@ -641,6 +729,9 @@ final class Insights
         if ($sbuScope) {
             $sql .= ' AND (o.sbu_id IS NULL OR o.sbu_id IN (' . implode(',', array_map('intval', $sbuScope)) . '))';
         }
+        [$uw, $ua] = self::unitScope('o', self::activeUnit());
+        $sql .= $uw;
+        $args = array_merge($args, $ua);
         $rows = Db::rows($sql . ' ORDER BY FIELD(o.risk,"HIGH","MEDIUM","LOW"), o.created_at DESC', $args);
         $cols = ['NEEDS_ACTION' => [], 'ACTION_TAKEN' => [], 'COMPLETED' => []];
         foreach ($rows as $r) $cols[$r['status']][] = $r;
@@ -662,6 +753,9 @@ final class Insights
         if ($sbuScope) {
             $sql .= ' AND (t.sbu_id IS NULL OR t.sbu_id IN (' . implode(',', array_map('intval', $sbuScope)) . '))';
         }
+        [$uw, $ua] = self::unitScope('t', self::activeUnit());
+        $sql .= $uw;
+        $args = array_merge($args, $ua);
         return Db::rows($sql . ' ORDER BY FIELD(t.risk,"HIGH","MEDIUM","LOW"), m.said_at DESC', $args);
     }
 

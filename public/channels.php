@@ -159,6 +159,20 @@ if ($scope) {
           . implode(',', array_fill(0, count($scope), '?')) . '))';
     $args = array_merge($args, $scope);
 }
+
+// The worklist is per unit. Without this it listed all 236 channels
+// under every unit -- head office has an empty permission scope, so the
+// clause above did nothing for exactly the people who use the slider,
+// and Cement's worklist asked somebody to go and find BSRM's rebar
+// accounts. Competitors come in through their markets, so Akij still
+// appears for Polymer, Cement and Ispat alike.
+if (($unit = Unit::id()) > 0) {
+    $sql .= ' AND (b.sbu_id = ? OR EXISTS (
+                    SELECT 1 FROM sl_brand_market bm
+                      JOIN sl_market mk ON mk.id = bm.market_id
+                     WHERE bm.brand_id = b.id AND mk.sbu_id = ?))';
+    array_push($args, $unit, $unit);
+}
 $sql .= " ORDER BY FIELD(c.access,'UNRESOLVED','MANUAL','PUBLIC_API','OWNED'),
                    FIELD(b.kind,'OWN','COMPETITOR'), b.name, c.platform";
 $channels = Db::rows($sql, $args);

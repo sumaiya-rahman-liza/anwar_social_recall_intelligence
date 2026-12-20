@@ -6,7 +6,8 @@ require __DIR__ . "/../app/Templates/layout.php";
 Auth::require();
 
 $scope   = Auth::scope();
-$markets = BrandRegistry::markets($scope);
+$unit    = Unit::id();
+$markets = BrandRegistry::markets($scope, $unit);
 
 $marketId = (int)($_GET['market'] ?? 0);
 if (!$marketId && $markets) $marketId = (int)$markets[0]['id'];
@@ -23,6 +24,14 @@ $market = $marketId ? BrandRegistry::market($marketId) : null;
 if ($market && $scope && $market['sbu_id'] !== null && !in_array((int)$market['sbu_id'], $scope, true)) {
     $market = null;
     $marketId = 0;
+}
+// And ?market=N from another unit falls back to this unit's first
+// market rather than being honoured, for the same reason the AI screens
+// refuse an audit id belonging to somebody else: the heading would say
+// Cement while the table showed rebar.
+if ($market && $unit > 0 && $market['sbu_id'] !== null && (int)$market['sbu_id'] !== $unit) {
+    $marketId = $markets ? (int)$markets[0]['id'] : 0;
+    $market   = $marketId ? BrandRegistry::market($marketId) : null;
 }
 
 $rows = $market ? ShareOfVoice::table($marketId, $month, $platform) : [];

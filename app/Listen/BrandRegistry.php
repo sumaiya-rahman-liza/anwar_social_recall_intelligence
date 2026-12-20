@@ -21,7 +21,21 @@ final class BrandRegistry
     }
 
     /** @param int[] $sbuScope empty = all units */
-    public static function markets(array $sbuScope = []): array
+    /**
+     * Active markets.
+     *
+     * `$sbuScope` is the permission scope; `$unit` is the one being
+     * looked at. A market belongs to exactly one unit, so passing the
+     * unit is what makes the Share of voice market list -- and its
+     * default selection -- follow the slider. Without it all 19 markets
+     * were offered under every unit and the screen opened on the same
+     * market whichever unit you were in.
+     *
+     * The unit is a parameter rather than read from the session here
+     * because ShareOfVoice::rebuild() runs from the CLI, where there is
+     * no session and every market has to be rebuilt.
+     */
+    public static function markets(array $sbuScope = [], int $unit = 0): array
     {
         $sql = "SELECT m.*, v.brands, v.brands_tracked, v.brands_blind, v.coverage_pct
                   FROM sl_market m
@@ -31,6 +45,10 @@ final class BrandRegistry
         if ($sbuScope) {
             $sql .= ' AND m.sbu_id IN (' . implode(',', array_fill(0, count($sbuScope), '?')) . ')';
             $args = $sbuScope;
+        }
+        if ($unit > 0) {
+            $sql .= ' AND m.sbu_id = ?';
+            $args[] = $unit;
         }
         return Db::rows($sql . ' ORDER BY m.sort_order', $args);
     }

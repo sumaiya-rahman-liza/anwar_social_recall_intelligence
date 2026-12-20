@@ -20,13 +20,7 @@ $totW = array_sum(array_column($outPrev, 'stories'));
 $posW = array_sum(array_column($outPrev, 'pos'));
 $negW = array_sum(array_column($outPrev, 'neg'));
 
-$stories = Db::rows(
-    "SELECT s.*, o.name AS outlet, o.kind, b.name AS brand_name
-       FROM sl_media_story s
-       JOIN sl_media_outlet o ON o.id = s.outlet_id
-       LEFT JOIN sl_brand b ON b.id = s.brand_id
-      WHERE s.published_at >= ? AND s.published_at < (? + INTERVAL 1 DAY)
-      ORDER BY s.published_at DESC LIMIT 40", [$f['from'], $f['to']]);
+$stories = Insights::mediaStories($f, 40);
 
 $labels = array_map(static fn($r) => date('M j', strtotime((string)$r['d'])), $daily);
 $worst = null;
@@ -37,7 +31,7 @@ foreach ($daily as $r) if ((int)$r['neg'] > 0 && ($worst === null || (int)$r['ne
 shell_head('Media', 'media.php', ['Monitor']);
 ?>
 
-<h1>Media</h1>
+<h1>Media — <?= e(Unit::name()) ?></h1>
 <p class="lede">
   Press and online coverage of Anwar Group brands — separate from social, because one
   newspaper story moves more of the trade than a hundred group comments.

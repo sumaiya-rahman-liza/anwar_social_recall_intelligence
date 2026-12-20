@@ -34,6 +34,9 @@ $sql = "SELECT * FROM sl_brief WHERE 1=1";
 $args = [];
 if ($q !== '') { $sql .= " AND (name LIKE ? OR topic LIKE ?)"; $args[] = "%$q%"; $args[] = "%$q%"; }
 if ($scope) { $sql .= ' AND (sbu_id IS NULL OR sbu_id IN (' . implode(',', array_map('intval', $scope)) . '))'; }
+// The unit you are looking at, not merely the units you may look at.
+// sbu_id IS NULL is a group-wide brief and belongs to all of them.
+if (($unit = Unit::id()) > 0) { $sql .= ' AND (sbu_id IS NULL OR sbu_id = ?)'; $args[] = $unit; }
 $briefs = Db::rows($sql . " ORDER BY created_at DESC", $args);
 
 $typeTone = ['CRISIS' => 'neg', 'CAMPAIGN' => 'neu', 'ADVOCACY' => 'pos', 'INFLUENCER' => 'warn', 'CONTENT' => ''];
