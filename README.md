@@ -263,9 +263,37 @@ Create a **Compose** service pointing at this repo, branch `main`, compose file
 |---|---|
 | `DB_PASS`, `DB_ROOT_PASS` | Do not ship the defaults. |
 | `DEMO_PASSWORD` | The four logins above. |
-| `SL_KEY` | Generated on first boot if blank, but set it so a redeploy cannot orphan sealed API keys. |
+| `SL_KEY` | Seals every saved API key. Set it. See below. |
 | `YOUTUBE_API_KEY` | The one key that unlocks real competitor data. |
 | `SEED_DEMO=false` | Once real collection is running. |
+| `AI_KEY_DEEPSEEK`, `AI_KEY_GEMINI`, `AI_KEY_CLOUDFLARE` | AI Recall. One is enough. |
+| `CF_ACCOUNT_ID` | Required *in addition to* the key for Cloudflare — Workers AI takes the account id in the URL. Without it every call fails with a routing error that looks like a bad model name. |
+
+#### Why `SL_KEY` matters more than it looks
+
+`.env` is written by the entrypoint and lives in the image layer. `storage/` is
+the only named volume. So a redeploy used to produce a container with no
+`.env`, mint a fresh random `SL_KEY`, and leave every key sealed under the old
+one as unreadable ciphertext — still sitting in the database, which *is*
+persistent, still marked `ACTIVE`. The portal then reported "3 engines ready"
+and failed every call with "No API key saved", which reads as a missing key
+and sends you hunting for one that is already there.
+
+The entrypoint now keeps a generated key in `storage/keys/sl_key` on the
+volume, so credentials survive a redeploy even if you forget. Setting `SL_KEY`
+explicitly is still better: it is the difference between a key you chose and a
+key you are trusting a volume to remember.
+
+If it has already happened, nothing is recoverable — re-enter the keys on
+Setup. The symptom to recognise is an engine marked INACTIVE saying *the saved
+key cannot be decrypted*.
+
+#### A note on the free tiers
+
+Gemini's free tier has a daily request cap that a full four-unit audit can
+reach. An engine that reports a spent quota is dropped for the rest of that
+run and noted on the Audits screen, so the others finish; it answers normally
+again after the reset (midnight Pacific, 14:00 Dhaka).
 
 ### Demo data
 
@@ -327,7 +355,32 @@ php bin/sync.php --dry-run            # what would be read
 php bin/sync.php --health             # what is on, and why not
 php bin/sync.php --calibrate          # refit the reach model
 php bin/sync.php --sov=6              # rebuild 6 months of share of voice
+
+php bin/sweep.php --only=news         # press, no credential needed
+php bin/yt-feed.php --pull            # every linked channel's uploads
+php bin/ai-audit.php --dry-run        # call count before you spend
+php bin/ai-audit.php                  # ask every question to every engine
 ```
+
+**Share of voice is built, not live.** `sl_sov` is a monthly rollup, so the
+Share of voice screen reads "No engagement recorded" on a fresh install until
+`--sov` has run once. It is not a sign of missing collection.
+
+### What runs on a schedule, and what does not
+
+Only `bin/sync.php` catches up by itself, on page load. The sweep, the feed
+pull and the audit do not — nothing in the container calls them, so on Dokploy
+they run exactly never unless you schedule them. A weekly cron on the host:
+
+```bash
+0 */6 * * *  docker compose exec -T app php bin/yt-feed.php --pull
+30 4  * * *  docker compose exec -T app php bin/sweep.php --only=news
+0 6   * * 1  docker compose exec -T app php bin/ai-audit.php
+```
+
+Audits are weekly on purpose. These models are non-deterministic and
+personalised, so a daily run mostly measures their sampling temperature, and
+each one costs money per engine per question.
 
 **Scheduling.** There is no reachable scheduler on the marketing box — BT-Panel's
 scheduler port is not routable from outside the building and there is no shell. So the
