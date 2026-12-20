@@ -290,10 +290,32 @@ key cannot be decrypted*.
 
 #### A note on the free tiers
 
-Gemini's free tier has a daily request cap that a full four-unit audit can
-reach. An engine that reports a spent quota is dropped for the rest of that
-run and noted on the Audits screen, so the others finish; it answers normally
-again after the reset (midnight Pacific, 14:00 Dhaka).
+Gemini's free tier caps **generate_content at 20 requests a day**, which a
+single four-unit audit passes before it finishes the first unit. An engine
+that reports a spent quota is dropped for the rest of that run and noted on
+the Audits screen, so the others finish; it answers normally again after the
+reset (midnight Pacific, 14:00 Dhaka). DeepSeek and Cloudflare carry the run
+in the meantime.
+
+### Nothing stops the run
+
+Every collector talks to a third-party endpoint that will eventually time
+out, rate-limit or go down, so no single failure is allowed to end a job:
+
+- **A spent engine is skipped, not fatal.** The audit drops it for that run
+  and asks the others. Rate limits are per engine.
+- **A throttled channel is retried, not abandoned.** A 503 on the YouTube
+  feed doubles the wait rather than ending the sweep, and the channels still
+  refused get another pass — the block is per IP and usually lifts within the
+  sweep itself. A dead channel id is reported once and not retried, because
+  waiting cannot fix it.
+- **A failing unit does not take the others.** Each unit's press, search,
+  comments, alarms and audit are isolated; one throw is recorded and the next
+  job starts.
+
+The exit code still reports failure (`2`), so cron and Dokploy health checks
+see the problem — the run just collects everything it can first. If a sweep
+looks slow, that is the backoff working.
 
 ### Demo data
 
