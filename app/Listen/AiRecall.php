@@ -169,9 +169,21 @@ final class AiRecall
     private static function isQuotaError(string $error): bool
     {
         $e = mb_strtolower($error);
-        foreach (['exceeded your current quota', 'quota exceeded', 'daily quota',
-                  'insufficient balance', 'insufficient_quota', 'billing details',
-                  'resource_exhausted', 'rate limit exceeded'] as $needle) {
+        foreach ([
+            // Gemini / Google
+            'exceeded your current quota', 'quota exceeded', 'daily quota',
+            'resource_exhausted', 'rate limit exceeded', 'billing details',
+            // OpenAI, DeepSeek
+            'insufficient balance', 'insufficient_quota',
+            // Cloudflare Workers AI bills in "neurons" and says so in
+            // prose that shares not one word with anybody else's quota
+            // message. Missing it cost five futile calls with three
+            // retries each at the tail of a unit-4 audit, which is
+            // precisely what this check exists to prevent.
+            'free allocation', 'neurons', 'workers paid',
+            // Anthropic, generic
+            'credit balance is too low', 'out of credits', 'usage limit',
+        ] as $needle) {
             if (str_contains($e, $needle)) return true;
         }
         return false;
