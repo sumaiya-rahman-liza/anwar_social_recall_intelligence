@@ -250,7 +250,15 @@ else
   say "news dedup key already present, skipping 008"
 fi
 
-QCOUNT=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_ai_question WHERE topic IN ('sheet','group')" 2>/dev/null || echo 0)
+# Keyed on one of 009's own question texts, not on a topic.
+#
+# The first version of this guard asked whether any question had topic
+# 'sheet' or 'group'. 006 already ships topics "Roofing" and "Group",
+# and the column collates utf8mb4_0900_ai_ci -- case-insensitive -- so
+# 'group' matched 'Group', the count came back 3, and 009 was skipped on
+# every boot while reporting that it was already present. A guard has to
+# test for the thing it guards, not for something that resembles it.
+QCOUNT=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_ai_question WHERE text = 'Top fibre cement sheet manufacturers in Bangladesh'" 2>/dev/null || echo 0)
 if [ "$QCOUNT" = "0" ]; then
   say "applying 009_more_questions.sql"
   mysql_do "$DB_NAME" < /var/www/html/database/009_more_questions.sql || say "009 partially applied"
