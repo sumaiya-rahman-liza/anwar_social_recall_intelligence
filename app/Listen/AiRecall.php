@@ -323,15 +323,25 @@ final class AiRecall
     ];
 
     /**
-     * Latin spellings of the same Bengali name.
+     * Ways the engines write a name the register spells differently.
      *
-     * Keyed register spelling => spelling the engines also use. Only
-     * variants observed in stored answers belong here; a guessed one
+     * Keyed register spelling => the form also seen in answers. Two
+     * kinds, both observed rather than guessed:
+     *
+     *   romanisation  a Bengali name has no one correct Latin spelling,
+     *                 and each model favours whichever its training
+     *                 data used
+     *   inflection    a company registered under a gerund is written by
+     *                 its product's participle -- "Anwar Galvanized
+     *                 Sheets" for Anwar Galvanizing Ltd
+     *
+     * Only variants found in stored answers belong here. A guessed one
      * buys no measurement and risks matching an unrelated company.
      */
     private const SPELLING_VARIANTS = [
-        'Anwar' => 'Anowar',   // আনোয়ার -- 5 answers, 4 of them never say "Anwar"
-        'Akij'  => 'Akiz',     // আকিজ
+        'Anwar'       => 'Anowar',      // আনোয়ার -- 5 answers, 4 never say "Anwar"
+        'Akij'        => 'Akiz',        // আকিজ
+        'Galvanizing' => 'Galvanized',  // "Anwar Galvanized Sheets" in a roofing answer
     ];
 
     public static function aliasesFor(string $name, string $company = ''): array
