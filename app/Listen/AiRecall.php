@@ -594,6 +594,13 @@ final class AiRecall
             // Win rate: of the answers that named it, how often was it
             // actually recommended rather than merely listed.
             $rows[$i]['win_rate']   = $named > 0 ? round(100 * (int)$r['recommended'] / $named, 1) : 0.0;
+            // An Anwar brand that is not THIS unit's is a sister brand:
+            // neither you nor a rival. Labelling it either way misleads --
+            // "you" inflates the unit's own reading, and nothing at all
+            // files Anwar Ispat among Cement Sheet's competitors as if it
+            // were PHP. `is_ours` is already decided per audit unit by
+            // reclassify(), so this only has to name the third case.
+            $rows[$i]['is_group']   = (string)$r['kind'] === 'OWN' && (int)$r['is_ours'] !== 1;
         }
         return $rows;
     }
@@ -645,6 +652,90 @@ final class AiRecall
         if ($filter === 'NOT')    $sql .= " AND a.named_ours = 0";
         if ($filter === 'NOBODY') $sql .= " AND a.named_any = 0";
         return Db::rows($sql . ' ORDER BY a.id LIMIT ' . max(1, $limit), [$auditId]);
+    }
+
+    /**
+     * Redecide "ours" on audits already stored.
+     *
+     * `is_ours` is written per mention at parse time, and it is scoped
+     * to the audit's unit: Anwar Ispat is "ours" in Ispat's audit and a
+     * sister brand in Cement Sheet's. That makes it a derived value that
+     * goes stale whenever the brand register changes -- a brand moved
+     * between units, or a competitor reclassified as ours -- and a
+     * stale flag is a wrong visibility figure on the dashboard.
+     *
+     * This reattributes every stored mention, then rolls the change up
+     * through sl_ai_answer.named_ours to sl_ai_audit.visibility, so the
+     * three stay in step. It needs no API key: nothing is re-asked, only
+     * re-read, which is why bin/ai-audit.php runs it before the engine
+     * check.
+     *
+     * Idempotent -- running it twice changes nothing the second time,
+     * and the counts returned are rows actually altered, so "0" is a
+     * meaningful answer rather than a silent no-op.
+     *
+     * @return array{mentions:int,answers:int,audits:int}
+     */
+    public static function reclassify(): array
+    {
+        $touched = ['mentions' => 0, 'answers' => 0, 'audits' => 0];
+
+        foreach (Db::rows("SELECT id, sbu_id FROM sl_ai_audit ORDER BY id") as $a) {
+            $auditId = (int)$a['id'];
+            $unit    = $a['sbu_id'] === null ? null : (int)$a['sbu_id'];
+
+            // A group-wide audit (sbu_id NULL) has no single owner, so
+            // every Anwar brand counts as ours in it. A unit's audit
+            // counts only that unit's own brands.
+            if ($unit === null) {
+                $touched['mentions'] += Db::run(
+                    "UPDATE sl_ai_brand_mention m
+                       JOIN sl_brand b ON b.id = m.brand_id
+                        SET m.is_ours = IF(b.kind = 'OWN', 1, 0)
+                      WHERE m.audit_id = ?
+                        AND m.is_ours <> IF(b.kind = 'OWN', 1, 0)", [$auditId]);
+            } else {
+                $touched['mentions'] += Db::run(
+                    "UPDATE sl_ai_brand_mention m
+                       JOIN sl_brand b ON b.id = m.brand_id
+                        SET m.is_ours = IF(b.kind = 'OWN' AND b.sbu_id = ?, 1, 0)
+                      WHERE m.audit_id = ?
+                        AND m.is_ours <> IF(b.kind = 'OWN' AND b.sbu_id = ?, 1, 0)",
+                    [$unit, $auditId, $unit]);
+            }
+
+            // named_ours is "did this answer name any brand that is ours
+            // in this audit" -- recomputed from the mentions just fixed,
+            // never carried over.
+            $touched['answers'] += Db::run(
+                "UPDATE sl_ai_answer a
+                    SET a.named_ours = EXISTS (
+                          SELECT 1 FROM sl_ai_brand_mention m
+                           WHERE m.answer_id = a.id AND m.is_ours = 1)
+                  WHERE a.audit_id = ?
+                    AND a.named_ours <> EXISTS (
+                          SELECT 1 FROM sl_ai_brand_mention m
+                           WHERE m.answer_id = a.id AND m.is_ours = 1)", [$auditId]);
+
+            // The headline: answers naming us over answers that came
+            // back at all. Counted on answers rather than on mentions so
+            // one answer naming two of our brands stays one answer.
+            $v = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
+                            FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]) ?: [];
+            $total = (int)($v['total'] ?? 0);
+            $vis   = $total > 0 ? round(100 * (int)($v['ours'] ?? 0) / $total, 2) : null;
+
+            // `<=>` rather than `<>`: visibility is NULL for an audit
+            // with no answers, and `NULL <> 0.00` is NULL, not true, so
+            // a plain inequality would never update such a row -- nor
+            // ever stop updating one once it had a value.
+            $touched['audits'] += Db::run(
+                "UPDATE sl_ai_audit SET visibility = ?
+                  WHERE id = ? AND NOT (visibility <=> ?)",
+                [$vis, $auditId, $vis]);
+        }
+
+        return $touched;
     }
 
     /** Brands named in one answer. */

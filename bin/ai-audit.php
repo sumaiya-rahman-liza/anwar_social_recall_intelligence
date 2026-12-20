@@ -9,6 +9,7 @@ declare(strict_types=1);
  *   php bin/ai-audit.php --max=8             cap the questions (cheap smoke test)
  *   php bin/ai-audit.php --engines=deepseek,gemini
  *   php bin/ai-audit.php --dry-run           what it would ask, and what it would cost
+ *   php bin/ai-audit.php --reclassify        redecide "ours" on stored audits, ask nothing
  *
  * WHY THIS EXISTS
  * ---------------
@@ -51,6 +52,24 @@ if (!Db::one("SELECT COUNT(*) FROM information_schema.tables
                WHERE table_schema = DATABASE() AND table_name = 'sl_ai_audit'", [], 0)) {
     fwrite(STDERR, "Run database/005_ai_recall.sql and 006_ai_questions.sql first.\n");
     exit(1);
+}
+
+/* ---------------- --reclassify: no engine needed ---------------- */
+//
+// Before the engine check, deliberately: reattributing answers we
+// already hold does not need a working key, and after a key expires is
+// exactly when somebody may want to fix the brand register.
+if (isset($opt['reclassify'])) {
+    $r = AiRecall::reclassify();
+    $say(sprintf('reclassified %d brand mention(s) across %d answer(s) and %d audit(s)',
+        $r['mentions'], $r['answers'], $r['audits']));
+    foreach (Db::rows("SELECT id, sbu_id, label, visibility FROM sl_ai_audit
+                        WHERE state='MEASURED' ORDER BY sbu_id, id") as $a) {
+        $say(sprintf('  unit %s  audit %d  visibility %s  %s',
+            $a['sbu_id'] ?? '-', (int)$a['id'],
+            $a['visibility'] === null ? 'n/a' : $a['visibility'] . '%', $a['label']));
+    }
+    exit(0);
 }
 
 $codes = isset($opt['engines']) && is_string($opt['engines'])

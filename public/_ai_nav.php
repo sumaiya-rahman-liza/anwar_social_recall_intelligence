@@ -49,7 +49,17 @@ function aiNav(string $active, ?array $audit): void
         'ai-actions.php'    => 'Actions',
         'ai-audits.php'     => 'Audits',
     ];
-    $q = $audit ? '?audit=' . (int)$audit['id'] : '';
+    // Only pin ?audit= when looking at an OLDER run.
+    //
+    // Carrying the id on every tab is what made the section look
+    // frozen: slide to another unit and the slider hands you back the
+    // same URL, id and all. Dropping it for the unit's latest audit
+    // means the normal case has a clean URL that simply follows
+    // whichever unit you are in, and an explicit id only survives
+    // while you are deliberately reading history.
+    $latest = AiRecall::latestAudit(Unit::id() ?: null);
+    $isLatest = $audit && $latest && (int)$audit['id'] === (int)$latest['id'];
+    $q = ($audit && !$isLatest) ? '?audit=' . (int)$audit['id'] : '';
     ?>
     <div class="toolbar">
       <div class="tabs">
@@ -60,9 +70,15 @@ function aiNav(string $active, ?array $audit): void
       <span class="toolbar__sp"></span>
       <?php if ($audit): ?>
         <span class="muted" style="font-size:11.5px">
+          <?php /* The unit is named here as well as in the heading, so
+                   there is no doubt whose audit is on screen. */ ?>
+          <strong><?= e(Unit::name()) ?></strong> ·
           <?= e((string)$audit['label']) ?> ·
           <?= (int)$audit['answers_n'] ?> answers ·
           <?= e(ago((string)$audit['started_at'])) ?>
+          <?php if (!$isLatest): ?>
+            · <a href="<?= e($active) ?>">back to latest</a>
+          <?php endif; ?>
         </span>
       <?php endif; ?>
       <form method="post" action="ai.php" style="margin:0;display:flex;gap:6px;align-items:center">

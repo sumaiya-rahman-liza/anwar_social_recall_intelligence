@@ -75,10 +75,16 @@ aiNav('ai-competitors.php', $audit);
       </tr></thead>
       <tbody>
       <?php foreach ($board as $r):
-        $own = (int)$r['is_ours'] === 1; ?>
+        $own = (int)$r['is_ours'] === 1;
+        // A sister Anwar brand is neither you nor a rival, and labelling
+        // it either way misleads: "you" inflated this unit's reading,
+        // and nothing at all filed Anwar Ispat among Polymer's
+        // competitors.
+        $group = !empty($r['is_group']); ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
           <td><strong><?= e((string)$r['brand_name']) ?></strong>
-            <?= $own ? ' <span class="pill pill--pos">you</span>' : '' ?></td>
+            <?= $own ? ' <span class="pill pill--pos">you</span>'
+                : ($group ? ' <span class="pill pill--neu">Anwar Group</span>' : '') ?></td>
           <td class="n"><strong><?= pct($r['visibility']) ?></strong></td>
           <td class="n"><?= pct($r['sov']) ?></td>
           <td class="n"><?= $r['avg_position'] === null ? '—' : number_format((float)$r['avg_position'], 1) ?></td>

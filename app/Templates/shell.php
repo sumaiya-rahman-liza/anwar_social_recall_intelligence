@@ -322,6 +322,19 @@ function sl_icon(string $k): string
 
 function shell_head(string $title, string $active, array $crumbs = []): void
 {
+    // Never let a browser re-show a page from another unit.
+    //
+    // Sliding between units is a redirect back to the same path, so a
+    // cached copy is byte-identical as far as the browser is concerned
+    // and it will happily serve Ispat's figures under the Cement
+    // heading. Every screen here is per-user and per-unit, and none of
+    // it is safe to cache.
+    if (!headers_sent()) {
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('Pragma: no-cache');
+        header('Vary: Cookie');
+    }
+
     $user = Auth::check() ? Auth::user() : null;
     $counts = [];
     try {
