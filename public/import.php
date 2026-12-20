@@ -58,7 +58,14 @@ $whitelist = [
     'users' => true, 'sbu' => true, 'roles' => true, 'divisions' => true,
     'dm_pages' => true, 'dm_posts' => true, 'dm_post_stats' => true,
     'dm_page_stats' => true, 'dm_comments' => true,
+    // The collection relay (tools/relay_push.php) mirrors these: real
+    // YouTube posts collected where YouTube allows the collector's IP.
+    'sl_channel' => true, 'sl_content' => true, 'sl_content_metric' => true, 'sl_mention' => true,
 ];
+
+// REPLACE is allowed only here, where the office/local copy must win
+// wholesale. dm_* rows converge with INSERT IGNORE instead.
+$replaceable = ['users', 'sbu', 'roles', 'divisions', 'sl_channel'];
 
 // The dm_* stand-in tables do not exist on a fresh install, so the
 // pusher ships their CREATE TABLE IF NOT EXISTS along with the rows.
@@ -93,12 +100,7 @@ foreach (preg_split('/;\s*\r?\n/', $sql) as $part) {
             exit;
         }
         $isReplace = stripos($part, 'REPLACE') === 0;
-        // REPLACE would delete rows on the shared office tables that
-        // the pusher does not cover (extra columns, extra rows). The
-        // pusher only REPLACEs users/sbu/roles/divisions, where the
-        // office copy is the one that must win; dm_* rows converge
-        // with INSERT IGNORE instead.
-        if ($isReplace && str_starts_with($tbl, 'dm_')) {
+        if ($isReplace && !in_array($tbl, $replaceable, true)) {
             http_response_code(400);
             echo json_encode(['ok' => false, 'error' => "Rejected: REPLACE is not allowed into {$tbl}"]);
             exit;
