@@ -108,6 +108,7 @@ AI_KEY_DEEPSEEK=${AI_KEY_DEEPSEEK:-}
 AI_KEY_GEMINI=${AI_KEY_GEMINI:-}
 AI_KEY_CLOUDFLARE=${AI_KEY_CLOUDFLARE:-}
 CF_ACCOUNT_ID=${CF_ACCOUNT_ID:-}
+AI_MODEL_GEMINI=${AI_MODEL_GEMINI:-}
 EOF
   chown www-data:www-data /var/www/html/.env
   chmod 640 /var/www/html/.env

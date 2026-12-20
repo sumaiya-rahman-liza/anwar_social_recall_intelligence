@@ -71,6 +71,9 @@ services:
       AI_KEY_GEMINI: ${AI_KEY_GEMINI:-}
       AI_KEY_CLOUDFLARE: ${AI_KEY_CLOUDFLARE:-}
       CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
+      # Optional per-engine model overrides (AI_MODEL_<CODE>), read by
+      # AiEngine. Providers retire models faster than a deploy cycle.
+      AI_MODEL_GEMINI: ${AI_MODEL_GEMINI:-}
     volumes:
       - app_storage:/var/www/html/storage
     ports:
