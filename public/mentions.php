@@ -33,12 +33,17 @@ $fastest = $intents[0] ?? null;
 shell_head('Mentions', 'mentions.php', ['Monitor']);
 ?>
 
-<h1>Mentions</h1>
+<h1>Mentions — <?= e(Unit::name()) ?></h1>
 <p class="lede">
   Everything said about the brands we track, where it was said, and what it was about.
 </p>
 
 <?php filterBar($f); ?>
+<?php
+$fAll = $f; $fAll['verified'] = false;
+evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['mentions'],
+               (int)Insights::headline($fAll)['mentions']);
+?>
 <?php demoBanner($demoN, $f); ?>
 
 <?php card_open('Mention volume over time', 'all tracked brands'); ?>
@@ -105,7 +110,7 @@ shell_head('Mentions', 'mentions.php', ['Monitor']);
     <table class="tbl">
       <thead><tr>
         <th>When</th><th>Brand</th><th>Who</th><th>What they said</th>
-        <th>Where</th><th>Topic</th><th>Tone</th><th class="n">Eng.</th>
+        <th>Where</th><th>Topic</th><th>Tone</th><th class="n">Eng.</th><th>Proof</th>
       </tr></thead>
       <tbody>
       <?php foreach ($list as $m): ?>
@@ -125,10 +130,11 @@ shell_head('Mentions', 'mentions.php', ['Monitor']);
           <td><?php if (!empty($m['topic_name'])): ?><span class="pill"><?= e((string)$m['topic_name']) ?></span><?php endif; ?></td>
           <td><?= sentimentPill($m['sentiment'] ?? null) ?></td>
           <td class="n"><?= num($m['engagement']) ?></td>
+          <td><?= evidenceLink($m['url'] ?? null, 'Open', $m['parent_url'] ?? null) ?></td>
         </tr>
       <?php endforeach; ?>
       <?php if (!$list): ?>
-        <tr><td colspan="8" class="muted">
+        <tr><td colspan="9" class="muted">
           No mentions in this period. If this is a fresh install, run
           <span class="kbd">php tools/seed_demo.php</span> to populate the screens with
           illustrative data, or connect a YouTube key on <a href="setup.php">Setup</a>.

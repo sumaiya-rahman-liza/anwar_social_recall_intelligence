@@ -31,7 +31,7 @@ $commentsPer = (int)$now['mentions'] > 0 ? round((int)$now['engagement'] / (int)
 shell_head('Community', 'community.php', ['Intelligence']);
 ?>
 
-<h1>Community</h1>
+<h1>Community — <?= e(Unit::name()) ?></h1>
 <p class="lede">
   In this market the conversation does not happen on brand pages — it happens in contractor
   and homeowner groups. These are the rooms worth being in.

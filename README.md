@@ -102,6 +102,56 @@ Caveats stated plainly:
 
 ---
 
+## Evidence, not assertions
+
+Every mention carries the URL of the real post it came from, and a row with no working
+permalink is marked UNVERIFIED. **Evidence mode** — on by default once any real data
+exists — excludes those, so a report can be made entirely of things a sceptic could open
+in a browser. Alarms only ever read verified rows, which is also why demo data can never
+fire one.
+
+Three ungated sources fill it, none of which is scraping:
+
+| Source | Call | Gives | Cost |
+|---|---|---|---|
+| **YouTube search** | `search?q=<brand>&type=video` | every public video naming a brand, anywhere | 100 quota units/term |
+| **YouTube comments** | `commentThreads?videoId=` | public comments under any video, ours or a rival's | 1 unit/page |
+| **Google News RSS** | `news.google.com/rss/search` | press coverage with a live article link | free, no key |
+
+Each returns a documented endpoint's own response, within a published quota, with no
+pretending to be a browser — so nothing can be blocked for looking like a bot.
+
+`php bin/sweep.php` runs all three. The news sweep works with no credentials at all;
+verified live, it pulls ~250 real stories across the competitor set.
+
+### Precision is enforced, not hoped for
+
+A brand name in a headline is not enough. `NewsCollector::isRelevant()` requires a
+whole-word match (hyphens count as part of the word), rejects sport and listings, and
+demands industry, business or country context. Brands whose names are ordinary English
+words — Smart, Crown, Fresh, Aman, Tiger, Scan, Premier, Diamond — need an industry term
+specifically. Those rules exist because the naive version filed a **cricket prediction**
+and a **Kenyan climate-finance story** as competitor coverage.
+
+## One login, four units
+
+Sign in once; the slider in the header moves between A1 Polymer, Anwar Cement, Anwar Ispat
+and Anwar Cement Sheet (← → also work). Cement shows cement: its own brands plus the
+competitors in *its* markets. Verified — Ispat's loudest rival is BSRM, Cement's is Shah
+Cement, and neither sees the other's.
+
+A competitor can belong to more than one unit, and that is correct: Akij sells pipe, cement
+and steel. Selection is separate from permission — `unit.php` refuses any unit outside the
+signer's scope, so editing the URL reaches nothing.
+
+## Alarms
+
+Seven rule kinds — negative spike, complaint volume, unanswered buyers, competitor surge,
+share drop, watched phrase, and a channel going quiet. Each alert stores the mention ids
+behind it, so **"show me" is one click** and resolves to a list of openable posts.
+Cooldowns are load-bearing: without them the same spike alarms every sync for three days
+and everyone learns to ignore alarms.
+
 ## Run it
 
 ### Docker (one command)

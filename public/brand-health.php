@@ -28,7 +28,7 @@ $leadPlat = $plats[0] ?? null;
 shell_head('Brand health', 'brand-health.php', ['Intelligence']);
 ?>
 
-<h1>Brand health</h1>
+<h1>Brand health — <?= e(Unit::name()) ?></h1>
 <p class="lede">
   Whether sentiment about Anwar brands is improving, how much of the good news we paid for,
   and where the engagement is coming from.

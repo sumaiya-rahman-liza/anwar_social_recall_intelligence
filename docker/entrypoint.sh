@@ -171,6 +171,15 @@ else
   say "${MKT_DB_NAME}.users already exists, leaving it alone"
 fi
 
+HAS_ALERTS=$(mysql_do -N -B "$DB_NAME" -e   "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_alert'" 2>/dev/null || echo 0)
+
+if [ "$HAS_ALERTS" = "0" ]; then
+  say "applying 004_evidence_and_alerts.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/004_evidence_and_alerts.sql
+else
+  say "evidence/alert schema already present, skipping 004"
+fi
+
 # ---------- demo data ----------
 MENTIONS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_mention" 2>/dev/null || echo 0)
 if [ "$SEED_DEMO" = "true" ] && [ "$MENTIONS" = "0" ]; then

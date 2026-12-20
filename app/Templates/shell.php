@@ -93,6 +93,48 @@ function provenance(string $kind): string
     return '<span class="pill pill--' . $cls . '" title="' . e($why) . '">' . e($label) . '</span>';
 }
 
+/**
+ * The link that turns a row into proof.
+ *
+ * This is the whole argument of the portal in one helper: if a figure
+ * cannot be clicked through to the live post it came from, it is an
+ * assertion. Rows that have a URL get an "Open" link; rows that do not
+ * say so plainly rather than looking identical.
+ */
+function evidenceLink(?string $url, string $label = 'Open', ?string $parentUrl = null): string
+{
+    $url = trim((string)$url);
+    if ($url !== '') {
+        return '<a class="ev" href="' . e($url) . '" target="_blank" rel="noopener noreferrer" '
+             . 'title="Opens the real post on the platform">' . e($label) . '</a>'
+             . ($parentUrl ? ' <a class="ev" href="' . e($parentUrl) . '" target="_blank" '
+                 . 'rel="noopener noreferrer" title="The post this sits under">context</a>' : '');
+    }
+    return '<span class="ev ev--none" title="No public permalink for this item, so it cannot be '
+         . 'opened. It is excluded from evidence views.">no link</span>';
+}
+
+/** The strip saying how much of this view is provable. */
+function evidenceBar(array $f, int $verified, int $total): void
+{
+    $pct = $total > 0 ? round(100 * $verified / $total) : 100;
+    $qs = fq($f, ['unverified' => empty($f['verified']) ? null : '1']);
+    echo '<p class="evbar">';
+    if (!empty($f['verified'])) {
+        echo '<strong>Evidence mode.</strong> Every figure on this page comes from a post you can '
+           . 'open — ' . number_format($verified) . ' item(s), each with a live link.';
+        echo '<span class="evbar__sp"></span>';
+        echo '<a href="?' . e($qs) . '">Include unverifiable items</a>';
+    } else {
+        echo '<strong>Showing everything, including items with no public link.</strong> '
+           . number_format($verified) . ' of ' . number_format($total) . ' (' . $pct . '%) can be '
+           . 'opened and checked.';
+        echo '<span class="evbar__sp"></span>';
+        echo '<a href="?' . e($qs) . '">Evidence only</a>';
+    }
+    echo '</p>';
+}
+
 /* ============================================================
    Page chrome
    ============================================================ */
@@ -105,10 +147,51 @@ const SL_NAV = [
     'Intelligence'=> [['brand-health.php', 'Brand health', 'shield'], ['community.php', 'Community', 'users'],
                       ['competitors.php', 'Competitors', 'target'], ['trends.php', 'Trends', 'trend'],
                       ['sov.php', 'Share of voice', 'pie']],
-    'Action'      => [['opportunities.php', 'Opportunities', 'bolt'], ['reply.php', 'Reply agent', 'reply'],
+    'Action'      => [['alerts.php', 'Alarms', 'bell'], ['opportunities.php', 'Opportunities', 'bolt'], ['reply.php', 'Reply agent', 'reply'],
                       ['briefs.php', 'Briefs', 'brief'], ['channels.php', 'Channels', 'link'],
                       ['setup.php', 'Setup', 'cog']],
 ];
+
+/**
+ * The business-unit slider.
+ *
+ * Sits in the header of every screen. Sliding to Cement makes every
+ * query on the page Cement's — its brands and the competitors in its
+ * markets, nobody else's. Arrow keys ← → move between units, because
+ * the whole point is flicking through four units quickly.
+ *
+ * `unit.php` validates the id against the signer's permitted scope and
+ * bounces back, so editing the URL cannot reach another unit's data.
+ */
+function unitSlider(): void
+{
+    $units = Unit::allowed();
+    if (count($units) < 1) return;
+    $cur = Unit::id();
+    $nb  = Unit::neighbours();
+    $back = $_SERVER['REQUEST_URI'] ?? 'index.php';
+    $q = static fn($id) => 'unit.php?u=' . (int)$id . '&next=' . rawurlencode($back);
+    ?>
+    <div class="units" role="group" aria-label="Business unit">
+      <?php if ($nb['prev'] !== null): ?>
+        <a class="units__arrow" href="<?= e($q($nb['prev'])) ?>" data-unit-prev aria-label="Previous unit">‹</a>
+      <?php endif; ?>
+      <div class="units__track">
+        <?php foreach ($units as $u):
+          $on = (int)$u['id'] === $cur; ?>
+          <a class="units__item<?= $on ? ' is-on' : '' ?>" href="<?= e($q($u['id'])) ?>"
+             style="--u:<?= e((string)($u['accent'] ?: '#2a78d6')) ?>"
+             <?= $on ? 'aria-current="true"' : '' ?>>
+            <i></i><span><?= e((string)($u['short_name'] ?: $u['name'])) ?></span>
+          </a>
+        <?php endforeach; ?>
+      </div>
+      <?php if ($nb['next'] !== null): ?>
+        <a class="units__arrow" href="<?= e($q($nb['next'])) ?>" data-unit-next aria-label="Next unit">›</a>
+      <?php endif; ?>
+    </div>
+    <?php
+}
 
 function sl_icon(string $k): string
 {
@@ -125,6 +208,7 @@ function sl_icon(string $k): string
         'trend'  => '<path d="M3 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/>',
         'pie'    => '<path d="M12 3a9 9 0 1 0 9 9h-9z"/>',
         'bolt'   => '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>',
+        'bell'   => '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z"/><path d="M10 22h4"/>',
         'reply'  => '<path d="M9 7L4 12l5 5"/><path d="M4 12h9a7 7 0 0 1 7 7v1"/>',
         'brief'  => '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
         'link'   => '<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',
@@ -142,6 +226,7 @@ function shell_head(string $title, string $active, array $crumbs = []): void
         if (Db::installed()) {
             $counts['opportunities.php'] = (int)Db::one("SELECT COUNT(*) FROM sl_opportunity WHERE status='NEEDS_ACTION'", [], 0);
             $counts['reply.php'] = (int)Db::one("SELECT COUNT(*) FROM sl_reply_task WHERE status<>'DONE'", [], 0);
+            $counts['alerts.php'] = AlertEngine::countOpen(Unit::id() ?: null);
         }
     } catch (Throwable) { /* a badge is never worth a 500 */ }
     ?><!doctype html>
@@ -190,6 +275,7 @@ function shell_head(string $title, string $active, array $crumbs = []): void
       <?php foreach ($crumbs as $c): ?><span><?= e($c) ?></span><?php endforeach; ?>
       <strong><?= e($title) ?></strong>
     </nav>
+    <?php unitSlider(); ?>
   </header>
   <main class="main" id="main">
 <?php
@@ -219,6 +305,19 @@ function shell_foot(): void
   });
   var b = document.querySelector('[data-side-toggle]');
   if (b) b.addEventListener('click', function () { document.body.classList.toggle('side-open'); });
+
+  // Left/right move between business units. The slider is meant to
+  // be flicked through, and reaching for the mouse four times defeats
+  // the point. Ignored while typing, so it cannot hijack a search box.
+  document.addEventListener('keydown', function (ev) {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    var t = ev.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    var sel = ev.key === 'ArrowLeft' ? '[data-unit-prev]' : (ev.key === 'ArrowRight' ? '[data-unit-next]' : null);
+    if (!sel) return;
+    var a = document.querySelector(sel);
+    if (a) { ev.preventDefault(); window.location.href = a.href; }
+  });
 
   // Filter bar: submit on change, so no Apply button is needed.
   document.querySelectorAll('[data-autosubmit]').forEach(function (el) {

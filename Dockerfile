@@ -9,15 +9,26 @@
 # ============================================================
 FROM php:8.2-apache
 
-# pdo_mysql is the only extension the app actually needs. intl and
-# mbstring matter because half the content is Bangla, and gd is there
-# for future chart export -- all three are cheap.
+# Four extensions, and no more than four.
+#
+#   pdo_mysql  the database
+#   mbstring   half the content is Bangla; mb_* is used throughout
+#   opcache    this is raw PHP with no build step, so it matters
+#   (mysql client) the entrypoint applies the migrations with it
+#
+# An earlier version also built intl and zip, then ran
+# `apt-get purge --auto-remove` on their -dev packages -- which takes
+# the RUNTIME libraries with them (libicuio.so, libzip.so), so both
+# extensions failed to load and every CLI invocation opened with two
+# "Unable to load dynamic library" warnings.
+#
+# The fix is not a cleverer purge. Neither extension is used anywhere
+# in this codebase -- no NumberFormatter, no Collator, no ZipArchive --
+# so they are simply gone. That removes the build dependencies, the
+# warnings and about 60MB at the same time.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      libicu-dev libonig-dev libzip-dev default-mysql-client \
- && docker-php-ext-configure intl \
- && docker-php-ext-install -j"$(nproc)" pdo_mysql intl mbstring zip opcache \
- && apt-get purge -y --auto-remove libicu-dev libonig-dev libzip-dev \
+ && apt-get install -y --no-install-recommends libonig-dev default-mysql-client \
+ && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring opcache \
  && rm -rf /var/lib/apt/lists/*
 
 RUN a2enmod rewrite headers

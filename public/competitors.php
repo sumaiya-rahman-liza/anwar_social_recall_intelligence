@@ -52,7 +52,7 @@ foreach ($sov as $b) {
 shell_head('Competitors', 'competitors.php', ['Intelligence']);
 ?>
 
-<h1>Competitors</h1>
+<h1>Competitors — <?= e(Unit::name()) ?></h1>
 <p class="lede">
   Our share of the conversation against every brand in the register. Engagement and mention
   counts here are <strong>measured for everyone</strong> — they are public on every platform.

@@ -20,7 +20,7 @@ $topKw = $kwSent[0] ?? null;
 shell_head('Trends', 'trends.php', ['Intelligence']);
 ?>
 
-<h1>Trends</h1>
+<h1>Trends — <?= e(Unit::name()) ?></h1>
 <p class="lede">
   What the market is bringing up on its own — the words, hashtags and topics moving fastest,
   and the days a subject suddenly got loud.

@@ -47,6 +47,24 @@ final class Insights
             'from'      => $from,
             'to'        => $to,
             'sbu'       => $sbuScope,
+            // The active business unit. Not a filter the reader sets —
+            // the session always has one, and every query is scoped by
+            // it. "Cement shows cement" has to be structural, because
+            // a comparison across units is not merely cluttered, it is
+            // wrong: Anwar Cement's share against BSRM is meaningless.
+            'unit'      => class_exists('Unit') ? Unit::id() : 0,
+            // Only count mentions we can link to a live post.
+            //
+            // The default is conditional on purpose. Once any verified
+            // data exists, Evidence mode is ON — what a screen shows is
+            // then, by default, what a sceptic could open. Before that
+            // it would hide everything and leave a new install looking
+            // broken, so it starts off and the demo banner explains
+            // why. Either way the toggle is one click and the strip at
+            // the top always says which mode you are in.
+            'verified'  => isset($q['unverified'])
+                ? (string)$q['unverified'] !== '1'
+                : self::hasVerified(),
             'platform'  => $arr($q['platform'] ?? null),
             'topic'     => $arr($q['topic'] ?? null),
             'intent'    => $arr($q['intent'] ?? null),
@@ -54,6 +72,22 @@ final class Insights
             'brand'     => array_map('intval', $arr($q['brand'] ?? null)),
             'days'      => max(1, (int)round((strtotime($to) - strtotime($from)) / 86400) + 1),
         ];
+    }
+
+    /** Is there any mention on file with a working permalink? */
+    public static function hasVerified(): bool
+    {
+        static $yes = null;
+        if ($yes !== null) return $yes;
+        try {
+            // LIMIT 1 rather than COUNT(*): this runs on every page
+            // load and the only question is whether any row exists.
+            $yes = (bool)Db::one(
+                "SELECT 1 FROM sl_mention WHERE evidence='VERIFIED' AND url <> '' LIMIT 1", [], false);
+        } catch (Throwable) {
+            $yes = false;
+        }
+        return $yes;
     }
 
     /** The window immediately before this one, same length. */
@@ -83,9 +117,27 @@ final class Insights
         $in("$a.sentiment",   $f['sentiment']);
         $in("$a.brand_id",    $f['brand']);
 
-        // Unit scope reaches mentions through the brand. Competitor
-        // mentions are group-wide: BSRM is BSRM whoever is looking.
-        if (!empty($f['sbu'])) {
+        // Evidence first: a mention with no working permalink cannot
+        // be shown to a sceptic, so by default it is not counted.
+        if (!empty($f['verified'])) {
+            $sql .= " AND $a.evidence = 'VERIFIED' AND $a.url <> ''";
+        }
+
+        // The active unit. A competitor belongs to every unit whose
+        // market it competes in -- Akij sells pipe, cement and steel --
+        // so the scope goes through sl_brand_market rather than
+        // trusting the denormalised sbu_id alone.
+        $unit = (int)($f['unit'] ?? 0);
+        if ($unit > 0) {
+            $sql .= " AND ($a.sbu_id = ? OR EXISTS (
+                            SELECT 1 FROM sl_brand_market bm
+                              JOIN sl_market mk ON mk.id = bm.market_id
+                             WHERE bm.brand_id = $a.brand_id AND mk.sbu_id = ?))";
+            $args[] = $unit;
+            $args[] = $unit;
+        } elseif (!empty($f['sbu'])) {
+            // No active unit (a token-authenticated API call): fall
+            // back to the permission scope.
             $sql .= " AND ($a.brand_id IS NULL OR EXISTS (SELECT 1 FROM sl_brand b2 WHERE b2.id = $a.brand_id"
                   . " AND (b2.kind = 'COMPETITOR' OR b2.sbu_id IN (" . implode(',', array_map('intval', $f['sbu'])) . "))))";
         }

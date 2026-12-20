@@ -233,14 +233,37 @@ $firstNames = ['Rakib','Shahin','Nasrin','Jahangir','Mamun','Tanvir','Sumaiya','
                'Sohel','Rubel','Arif','Nazmul','Shirin','Kamal','Rupa','Delwar','Mithu','Hasan','Rina'];
 $lastNames  = ['Hossain','Islam','Ahmed','Rahman','Khan','Chowdhury','Uddin','Akter','Begum','Mia','Sarker'];
 
+// evidence = 'DEMO' on every row, and url deliberately empty.
+//
+// A demo mention has no real post behind it, so inventing a
+// plausible-looking permalink would be manufacturing evidence --
+// the one thing this portal exists not to do. Leaving it blank
+// means Evidence mode excludes demo rows automatically, with no
+// special case anywhere in the query layer.
 $insM = $pdo->prepare(
     "INSERT INTO sl_mention
-       (brand_id, platform, ext_id, found_at, said_at, author, author_handle, author_followers,
+       (brand_id, sbu_id, platform, ext_id, found_at, said_at, author, author_handle, author_followers,
         community_id, body, url, sentiment, tag, topic_code, intent_code, lang, hashtags,
-        likes, comments_n, shares_n, engagement, est_reach, is_seeded, is_demo, risk, handled)
-     VALUES (?,?,?,NOW(),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)");
+        likes, comments_n, shares_n, engagement, est_reach, is_seeded, is_demo, risk, handled,
+        evidence, source_kind)
+     VALUES (?,?,?,?,NOW(),?,?,?,?,?,?,'',?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,'DEMO','DEMO')");
 
 $commNames = array_keys($cIds);
+
+// Which unit each brand reports under. Own brands carry it directly;
+// a competitor takes the lowest unit whose market it competes in, so
+// Akij lands under Polymer while still appearing for Cement and Ispat
+// through sl_brand_market.
+$brandUnit = [];
+foreach (Db::rows(
+    "SELECT b.id, COALESCE(b.sbu_id, MIN(mk.sbu_id)) AS u
+       FROM sl_brand b
+       LEFT JOIN sl_brand_market bm ON bm.brand_id = b.id
+       LEFT JOIN sl_market mk ON mk.id = bm.market_id
+      GROUP BY b.id, b.sbu_id") as $r) {
+    $brandUnit[(int)$r['id']] = $r['u'] === null ? null : (int)$r['u'];
+}
+
 $n = 0;
 // MIDNIGHT, not "now minus N days".
 //
@@ -328,8 +351,9 @@ for ($d = 0; $d < $DAYS; $d++) {
         $est = (int)round($eng * $rnd(12, 24) + $followers * 0.06);
 
         $insM->execute([
-            (int)$brand['id'], $platform, 'demo_' . $d . '_' . $i . '_' . mt_rand(1000, 9999),
-            $said, $author, $handle, $followers, $commId, $body, '',
+            (int)$brand['id'], $brandUnit[(int)$brand['id']] ?? null, $platform,
+            'demo_' . $d . '_' . $i . '_' . mt_rand(1000, 9999),
+            $said, $author, $handle, $followers, $commId, $body,
             $sent, $intent, $topic, $intent, $lang, implode(',', $hash),
             $likes, $cmts, $shrs, $eng, $est, $seeded, $risk,
             $chance(55) ? 1 : 0,

@@ -1,0 +1,275 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Press and online coverage, from Google News RSS.
+ *
+ * WHY THIS ONE NEEDS NO KEY AND NO APPROVAL
+ * -----------------------------------------
+ * `news.google.com/rss/search?q=...` is a published RSS feed. Reading
+ * a feed that a publisher deliberately offers is not scraping, needs
+ * no credential, has no quota to exhaust, and breaches nothing. It is
+ * the cheapest real evidence in the whole portal: every item arrives
+ * with a headline, a timestamp, the outlet's name and a URL that
+ * opens the actual article.
+ *
+ * It covers Bangladeshi outlets well -- The Daily Star, Prothom Alo,
+ * The Business Standard, bdnews24, The Financial Express all syndicate
+ * into it -- which is exactly the trade press that moves dealers.
+ *
+ * WHAT IT IS NOT
+ * --------------
+ * Not social. A newspaper story is not a mention in a contractor
+ * group and must not be averaged with one, which is why these rows go
+ * to sl_media_story rather than into sl_mention. The Media screen
+ * reads them; share of voice does not.
+ *
+ * ON THE LINKS
+ * ------------
+ * Google News gives a redirecting news.google.com URL rather than the
+ * publisher's own. It resolves in a browser, so it is honest evidence
+ * -- but the outlet name is parsed out of the item so the table can
+ * say who published it without following anything.
+ */
+final class NewsCollector extends Collector
+{
+    private const FEED = 'https://news.google.com/rss/search';
+
+    public function platform(): string { return 'WEB'; }
+
+    public function ready(): bool { return Env::bool('NEWS_ENABLED', true); }
+
+    public function blockedReason(): string
+    {
+        return $this->ready() ? ''
+            : 'Press monitoring is switched off (NEWS_ENABLED=false in .env). It needs no API key '
+            . 'and no approval -- it reads a public RSS feed -- so there is rarely a reason to '
+            . 'leave it off.';
+    }
+
+    public function collect(array $channel, int $days = 30): array
+    {
+        return ['ok' => false, 'items' => 0, 'error' => 'Use sweep().'];
+    }
+
+    /**
+     * Search the feed for each tracked brand.
+     *
+     * @return array{ok:bool, terms:int, stories:int, errors:string[]}
+     */
+    public function sweep(?int $sbuId = null, int $maxTerms = 20, int $days = 30): array
+    {
+        $out = ['ok' => true, 'terms' => 0, 'stories' => 0, 'errors' => []];
+        if (!$this->ready()) {
+            return ['ok' => false, 'terms' => 0, 'stories' => 0, 'errors' => [$this->blockedReason()]];
+        }
+
+        $sql = "SELECT b.id, b.name, b.company, b.kind, b.sbu_id FROM sl_brand b WHERE b.status='ACTIVE'";
+        $args = [];
+        if ($sbuId !== null) {
+            $sql .= " AND (b.sbu_id = ? OR EXISTS (
+                        SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+                         WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
+            $args[] = $sbuId; $args[] = $sbuId;
+        }
+        // Our own brands first -- press about us matters more than
+        // press about a competitor, and the loop may be cut short.
+        $sql .= " ORDER BY FIELD(b.kind,'OWN','COMPETITOR'), b.name LIMIT " . max(1, $maxTerms);
+
+        foreach (Db::rows($sql, $args) as $b) {
+            $logId = $this->logStart(null);
+            try {
+                $n = $this->searchBrand((string)$b['name'], (int)$b['id'], $days);
+                $out['stories'] += $n;
+                $out['terms']++;
+                $this->logEnd($logId, true, $n);
+            } catch (Throwable $e) {
+                $out['errors'][] = $b['name'] . ': ' . $e->getMessage();
+                $this->logEnd($logId, false, 0, $e->getMessage());
+            }
+        }
+        return $out;
+    }
+
+    /** One brand's coverage. */
+    public function searchBrand(string $brand, int $brandId, int $days = 30): int
+    {
+        // Quoting the brand and pinning the country keeps "Crown" from
+        // returning royal news and "Fresh" from returning groceries.
+        $q = '"' . $brand . '" (Bangladesh OR cement OR steel OR construction OR rod)';
+
+        $url = Http::url(self::FEED, ['q' => $q, 'hl' => 'en-BD', 'gl' => 'BD', 'ceid' => 'BD:en']);
+        $r = Http::get($url, ['Accept: application/rss+xml, application/xml, text/xml']);
+        $this->apiCalls++;
+
+        if ($r['status'] !== 200 || $r['body'] === '') {
+            throw new RuntimeException($r['error'] ?: "feed HTTP {$r['status']}");
+        }
+
+        // libxml, with entity loading left off. An RSS feed is
+        // third-party XML, and parsing third-party XML with external
+        // entities enabled is how XXE happens.
+        $prev = libxml_use_internal_errors(true);
+        $xml = simplexml_load_string($r['body'], 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        if ($xml === false || !isset($xml->channel->item)) return 0;
+
+        $cutoff = strtotime("-$days days");
+        $n = 0;
+
+        foreach ($xml->channel->item as $item) {
+            $title = trim((string)$item->title);
+            $link  = trim((string)$item->link);
+            $when  = strtotime((string)$item->pubDate);
+            if ($title === '' || $link === '' || !$when || $when < $cutoff) continue;
+
+            // Google formats the title as "Headline - Outlet Name".
+            $outlet = trim((string)($item->source ?? ''));
+            if ($outlet === '' && preg_match('/^(.*)\s+-\s+([^-]{2,60})$/u', $title, $mm)) {
+                $title  = trim($mm[1]);
+                $outlet = trim($mm[2]);
+            }
+            if ($outlet === '') $outlet = 'Unknown outlet';
+
+            if (!self::isRelevant($title, $brand, $outlet)) continue;
+
+            $outletId = $this->outlet($outlet);
+            Db::run(
+                "INSERT INTO sl_media_story (outlet_id, brand_id, headline, url, published_at, sentiment, is_seeded)
+                 VALUES (?,?,?,?,?,?,0)
+                 ON DUPLICATE KEY UPDATE headline = VALUES(headline), sentiment = VALUES(sentiment)",
+                [$outletId, $brandId, mb_substr($title, 0, 400), mb_substr($link, 0, 600),
+                 date('Y-m-d H:i:s', $when), self::toneOf($title)]);
+            $n++;
+        }
+        return $n;
+    }
+
+    /**
+     * Is this headline really about this company?
+     *
+     * Three gates, each put here because the naive version shipped a
+     * false positive that a reader would have spotted instantly:
+     *
+     *  1. WORD BOUNDARY, not substring. `stripos($title, 'Smart')`
+     *     matched "Kenya eyes green finance to boost climate-SMART
+     *     construction" and filed a Kenyan story as coverage of a
+     *     Bangladeshi pipe brand. Short brand names -- Smart, Crown,
+     *     Fresh, Lira, Scan, Aman, Tiger -- are ordinary English words
+     *     and must match as whole words.
+     *
+     *  2. SPORT AND LISTINGS ARE NOT TRADE PRESS. Several of these
+     *     companies sponsor cricket teams, so the feed returns
+     *     "Acme vs Seven Rings Cement Cricket Prediction". The brand
+     *     genuinely is in the headline; the story is still not
+     *     industry news.
+     *
+     *  3. IT HAS TO BE ABOUT THE INDUSTRY OR ABOUT BANGLADESH. A
+     *     company name alone is not enough context, so the headline
+     *     must also carry a trade or business word, or name the
+     *     country, or come from a recognisably Bangladeshi outlet.
+     *
+     * Erring toward rejection is deliberate. A missed story is a gap
+     * somebody fills by reading the paper; a cricket fixture in the
+     * competitive-intelligence feed is a reason to stop trusting the
+     * whole screen.
+     */
+    public static function isRelevant(string $title, string $brand, string $outlet = ''): bool
+    {
+        $t = mb_strtolower($title);
+        $b = mb_strtolower(trim($brand));
+        if ($b === '') return false;
+
+        // 1. whole-word match on the brand.
+        //
+        // A hyphen counts as part of the word, not as a boundary.
+        // Without that, "climate-smart construction" matched the pipe
+        // brand "Smart" and filed a Kenyan climate-finance story as
+        // Bangladeshi competitor coverage. A hyphenated compound is one
+        // word to a reader, so it has to be one word here too.
+        $edge = '[\p{L}\p{N}\-\x{2010}-\x{2015}]';
+        $pat = '/(?<!' . $edge . ')' . preg_quote($b, '/') . '(?!' . $edge . ')/u';
+        if (!preg_match($pat, $t)) return false;
+
+        // 2. obvious non-trade contexts
+        if (preg_match('/\b(cricket|football|match prediction|vs\.?\s|fixture|tournament|'
+                     . 'premier league|dream11|fantasy|horoscope|lottery|betting|highlights)\b/u', $t)) {
+            return false;
+        }
+
+        // 3. industry, business or country context
+        $industry = 'cement|steel|rod|rebar|construction|concrete|clinker|roofing|sheet|pipe|pvc|'
+                  . 'polymer|building material|infrastructure|plant|factory|mill|ispat|sanitary';
+        $business = 'dividend|share|profit|revenue|turnover|credit rating|loan|ipo|agm|bourse|'
+                  . 'stock|export|import|tax|vat|acquisition|merger|board|brand award|award|'
+                  . 'expansion|investment|capacity|default|fine|court|hc |high court';
+        $country  = 'bangladesh|dhaka|chattogram|chittagong|sylhet|khulna|rajshahi|bd\b|bangladeshi';
+
+        // 4. Brands whose name is an ordinary English word need more.
+        //
+        // "Smart" kept matching "Smart Bangladesh" (a government
+        // programme) and "Smart Construction" (a Hong Kong story):
+        // whole-word, and with both country and industry context, yet
+        // nothing to do with the pipe brand. For these names the
+        // country or a business word is not enough — the headline has
+        // to be about the industry itself.
+        //
+        // Every name on this list is also one of the competitors the
+        // brand register flags as having no confirmed legal entity.
+        // Once Sales confirms who "Smart" actually is, searching the
+        // company name instead will solve this properly; until then,
+        // recall is traded for precision deliberately.
+        static $ambiguous = ['smart', 'crown', 'fresh', 'aman', 'tiger', 'lira', 'scan',
+                             'premier', 'diamond', 'woodland', 'import'];
+        if (in_array($b, $ambiguous, true)) {
+            return (bool)preg_match('/' . $industry . '/u', $t);
+        }
+
+        if (preg_match('/' . $industry . '/u', $t)) return true;
+        if (preg_match('/' . $business . '/u', $t)) return true;
+        if (preg_match('/' . $country . '/u', $t)) return true;
+
+        // A Bangladeshi outlet is itself context.
+        $o = mb_strtolower($outlet);
+        return (bool)preg_match('/bangladesh|dhaka|prothom|daily star|bdnews|new age|financial express|'
+                              . 'business standard|tribune|new nation|observer|samakal|ittefaq|jugantor/u', $o);
+    }
+
+    /** Find or create the outlet. */
+    private function outlet(string $name): int
+    {
+        $name = mb_substr($name, 0, 160);
+        $id = Db::one("SELECT id FROM sl_media_outlet WHERE name = ?", [$name]);
+        if ($id !== null && $id !== false) return (int)$id;
+
+        $kind = match (true) {
+            (bool)preg_match('/\bTV\b|Television|Channel|News24/i', $name) => 'TV',
+            (bool)preg_match('/Daily|Star|Alo|Tribune|Standard|Express|Observer|Age/i', $name) => 'NEWSPAPER',
+            (bool)preg_match('/Cement|Construction|Steel|Trade|Industry/i', $name) => 'TRADE',
+            default => 'ONLINE',
+        };
+        Db::run("INSERT INTO sl_media_outlet (name, kind, is_seeded) VALUES (?,?,0)", [$name, $kind]);
+        return (int)Db::pdo()->lastInsertId();
+    }
+
+    /**
+     * Tone from the headline alone.
+     *
+     * Headlines are short and loaded, so a keyword read is defensible
+     * where it would not be on a paragraph. Anything unclear stays
+     * NEU rather than being guessed -- a wrongly negative press item
+     * is the kind of thing that starts a meeting.
+     */
+    public static function toneOf(string $headline): string
+    {
+        $h = mb_strtolower($headline);
+        $bad = 'complaint|probe|fine|penalt|lawsuit|court|protest|allege|fraud|scam|defect|recall'
+             . '|accident|fire|death|injur|loss|decline|fall|slump|crisis|shortage|adulterat|fake';
+        $good = 'award|growth|profit|expand|launch|record|wins|best|invest|donat|relief|partnership'
+              . '|rise|surge|boost|inaugurat|milestone|export';
+        if (preg_match('/' . $bad . '/u', $h))  return 'NEG';
+        if (preg_match('/' . $good . '/u', $h)) return 'POS';
+        return 'NEU';
+    }
+}

@@ -52,10 +52,11 @@ $labels = array_map(static fn($r) => date('M j', strtotime((string)$r['d'])), $d
 shell_head('Overview', 'index.php');
 ?>
 
-<h1>Where Anwar Group stands in social</h1>
+<h1>Where <?= e(Unit::name()) ?> stands in social</h1>
 <p class="lede">
-  Mentions, sentiment and share of voice across the Bangladeshi construction market —
-  ours and the <?= count($sov) ?> brands we are measured against. Our own channels report
+  <?= e(Unit::name()) ?> and the <?= max(0, count($sov) - 1) ?> competitor brands it is
+  measured against in its own markets — nobody else's. Use the slider above (or ← →) to move
+  between business units. Our own channels report
   <strong>measured</strong> reach; no platform publishes a competitor's, so theirs is modelled
   and labelled wherever it appears.
 </p>
