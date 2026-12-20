@@ -120,6 +120,8 @@ shell_head('Content performance', 'posts.php', ['Monitor']);
   ?>
 </div>
 
+<?php emptyHint($f, 'posts', (int)$tot['posts']); ?>
+
 <?php if ($tot['posts'] > 0 && $tot['linked'] < $tot['posts']): ?>
   <?php notice('<strong>' . $tot['linked'] . ' of ' . $tot['posts'] . ' posts have a working link.</strong> '
     . 'The rest came from a source that gives no public permalink — demo rows, or a Page-level '

@@ -268,6 +268,79 @@ final class YouTubeFeedCollector extends Collector
         return $fail('Opened the page but found no channel id in it. Use the /channel/UC... URL.');
     }
 
+    /**
+     * Does the channel YouTube returned plausibly belong to this brand?
+     *
+     * Resolving "@BSRM" returns a channel called **Brahian Roman** —
+     * a real channel, correctly resolved, and nothing whatsoever to do
+     * with the steel company. Linked silently, the portal would have
+     * reported a stranger's view counts as BSRM's competitive activity
+     * and been confidently, invisibly wrong.
+     *
+     * So a resolved channel is checked against the brand name before
+     * it can be attached: one has to contain the other, or they have
+     * to share a distinctive word, or be close enough on a similarity
+     * measure. A person can still force it — they may know the channel
+     * is "Abul Khair Group" for the brand "Shah Cement" — but they
+     * have to say so rather than have it happen by default.
+     *
+     * @return array{ok:bool, reason:string}
+     */
+    public static function nameMatches(string $brand, string $channelTitle): array
+    {
+        $norm = static fn(string $s): string =>
+            trim(preg_replace('/\s+/u', ' ',
+                mb_strtolower(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $s) ?? '')) ?? '');
+
+        $b = $norm($brand);
+        $c = $norm($channelTitle);
+        if ($b === '' || $c === '') return ['ok' => false, 'reason' => 'No name to compare.'];
+
+        // Corporate filler, plus the brand names that are ordinary
+        // English words. Declared before the containment test because
+        // a one-word generic brand must not pass on containment alone:
+        // "Smart" is inside "Smart Living Channel", and that channel
+        // has nothing to do with the pipe brand.
+        static $weak = ['group', 'ltd', 'limited', 'plc', 'bd', 'bangladesh', 'industries',
+                        'company', 'co', 'cement', 'steel', 'official', 'the', 'and',
+                        'crown', 'smart', 'fresh', 'tiger', 'premier', 'diamond', 'aman',
+                        'scan', 'lira', 'import', 'woodland'];
+
+        $bTokens = array_values(array_filter(explode(' ', $b)));
+        $brandIsOneGenericWord = count($bTokens) === 1 && in_array($bTokens[0], $weak, true);
+
+        if ($brandIsOneGenericWord) {
+            // Only an exact title match will do. Anything looser and a
+            // stranger's channel gets reported as a competitor's.
+            return $b === $c
+                ? ['ok' => true, 'reason' => '']
+                : ['ok' => false, 'reason' => sprintf(
+                    '"%s" is an ordinary word, and YouTube resolved it to a channel called "%s". '
+                  . 'That is too weak to link automatically. Open the channel, confirm it is the '
+                  . 'right company, and tick "I have opened it and it is this brand".',
+                    $brand, $channelTitle)];
+        }
+
+        if (str_contains($c, $b) || str_contains($b, $c)) return ['ok' => true, 'reason' => ''];
+
+        // Share a word that actually distinguishes a company. "group",
+        // "ltd" and "cement" are in half the names in this market and
+        // prove nothing on their own.
+        $bw = array_diff(explode(' ', $b), $weak);
+        $cw = array_diff(explode(' ', $c), $weak);
+        foreach ($bw as $w) {
+            if (mb_strlen($w) >= 3 && in_array($w, $cw, true)) return ['ok' => true, 'reason' => ''];
+        }
+
+        similar_text($b, $c, $pct);
+        if ($pct >= 70) return ['ok' => true, 'reason' => ''];
+
+        return ['ok' => false, 'reason' => sprintf(
+            'YouTube resolved that to a channel called "%s", which does not look like "%s". '
+          . 'Check the handle. If it really is the right channel, tick "I have opened it and '
+          . 'it is this brand" to link it anyway.', $channelTitle, $brand)];
+    }
+
     /** Prove the id by fetching its feed and reading the channel name. */
     private function confirm(string $channelId): array
     {

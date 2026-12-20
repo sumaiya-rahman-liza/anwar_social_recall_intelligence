@@ -37,6 +37,8 @@ final class Insights
         $from = isset($q['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$q['from']) ? (string)$q['from'] : date('Y-m-d', strtotime('-29 days', strtotime($to)));
         if ($from > $to) [$from, $to] = [$to, $from];
 
+        $unit = class_exists('Unit') ? Unit::id() : 0;
+
         $arr = static function ($v): array {
             if ($v === null || $v === '') return [];
             if (is_array($v)) return array_values(array_filter(array_map('strval', $v), static fn($x) => $x !== ''));
@@ -52,7 +54,7 @@ final class Insights
             // it. "Cement shows cement" has to be structural, because
             // a comparison across units is not merely cluttered, it is
             // wrong: Anwar Cement's share against BSRM is meaningless.
-            'unit'      => class_exists('Unit') ? Unit::id() : 0,
+            'unit'      => $unit,
             // Only count mentions we can link to a live post.
             //
             // The default is conditional on purpose. Once any verified
@@ -64,7 +66,7 @@ final class Insights
             // the top always says which mode you are in.
             'verified'  => isset($q['unverified'])
                 ? (string)$q['unverified'] !== '1'
-                : self::hasVerified(),
+                : self::hasVerified($unit),
             'platform'  => $arr($q['platform'] ?? null),
             'topic'     => $arr($q['topic'] ?? null),
             'intent'    => $arr($q['intent'] ?? null),
@@ -74,20 +76,50 @@ final class Insights
         ];
     }
 
-    /** Is there any mention on file with a working permalink? */
-    public static function hasVerified(): bool
+    /**
+     * Does THIS UNIT have any mention with a working permalink?
+     *
+     * Unit-aware, and that is the whole point. An earlier version
+     * asked the question globally, so the moment one channel anywhere
+     * in the group was linked, Evidence mode switched on for every
+     * unit — and the three units with no linked channel yet went
+     * completely blank. Every chart empty, with a toggle nobody would
+     * think to look for.
+     *
+     * A default that empties the screen is a broken default. So the
+     * question is asked per unit: Cement Sheet can be in Evidence mode
+     * because it has real posts, while Polymer still shows its demo
+     * rows with the banner until somebody links a channel for it.
+     *
+     * And it is a THRESHOLD, not a single row. One linked channel
+     * yields a handful of verified mentions; switching the whole unit
+     * into Evidence mode on the strength of that hides hundreds of
+     * rows to show four, which reads as broken even though every
+     * figure is defensible. Below the threshold the screens stay full
+     * and say plainly that they include unverifiable items; above it,
+     * there is enough real material for Evidence mode to be useful.
+     */
+    public const EVIDENCE_FLOOR = 25;
+
+    public static function hasVerified(int $unit = 0): bool
     {
-        static $yes = null;
-        if ($yes !== null) return $yes;
+        static $cache = [];
+        if (array_key_exists($unit, $cache)) return $cache[$unit];
         try {
-            // LIMIT 1 rather than COUNT(*): this runs on every page
-            // load and the only question is whether any row exists.
-            $yes = (bool)Db::one(
-                "SELECT 1 FROM sl_mention WHERE evidence='VERIFIED' AND url <> '' LIMIT 1", [], false);
+            $sql  = "SELECT COUNT(*) FROM sl_mention m WHERE m.evidence='VERIFIED' AND m.url <> ''";
+            $args = [];
+            if ($unit > 0) {
+                $sql .= " AND (m.sbu_id = ? OR EXISTS (
+                            SELECT 1 FROM sl_brand_market bm
+                              JOIN sl_market mk ON mk.id = bm.market_id
+                             WHERE bm.brand_id = m.brand_id AND mk.sbu_id = ?))";
+                $args = [$unit, $unit];
+            }
+            $cache[$unit] = (int)Db::one($sql, $args, 0) >= self::EVIDENCE_FLOOR;
         } catch (Throwable) {
-            $yes = false;
+            $cache[$unit] = false;
         }
-        return $yes;
+        return $cache[$unit];
     }
 
     /** The window immediately before this one, same length. */

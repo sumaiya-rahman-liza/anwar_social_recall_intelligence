@@ -38,6 +38,7 @@ shell_head('Community', 'community.php', ['Intelligence']);
 </p>
 
 <?php filterBar($f); ?>
+<?php emptyHint($f, 'mentions', (int)$now['mentions']); ?>
 <?php demoBanner($demoN, $f); ?>
 
 <div class="grid g2">

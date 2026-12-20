@@ -62,6 +62,7 @@ shell_head('Overview', 'index.php');
 </p>
 
 <?php filterBar($f); ?>
+<?php emptyHint($f, 'mentions', (int)$now['mentions']); ?>
 <?php demoBanner($demoN, $f); ?>
 
 <div class="grid g4">

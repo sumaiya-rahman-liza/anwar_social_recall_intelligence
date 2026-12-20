@@ -60,6 +60,7 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
 </p>
 
 <?php filterBar($f); ?>
+<?php emptyHint($f, 'mentions', count($sov)); ?>
 <?php demoBanner($demoN, $f); ?>
 
 <div class="grid g2">

@@ -135,6 +135,83 @@ function evidenceBar(array $f, int $verified, int $total): void
     echo '</p>';
 }
 
+/**
+ * "Nothing here" is never a good enough answer.
+ *
+ * A unit can look completely empty for three quite different reasons,
+ * and the fix differs for each:
+ *
+ *   1. There IS data, just outside the chosen dates. A1 Polymer's
+ *      YouTube channel last posted in September; Anwar Cement's group
+ *      channel in 2015. A 30-day window shows nothing and the reader
+ *      concludes the portal is broken.
+ *   2. Evidence mode is on and this unit has no linked channel yet.
+ *   3. Genuinely nothing has ever been collected for it.
+ *
+ * So the empty state goes and finds out which, and offers the one
+ * click that fixes it. Silence here was the single biggest reason the
+ * screens read as broken rather than as empty.
+ */
+function emptyHint(array $f, string $what = 'mentions', int $showing = 0): void
+{
+    // Fires on "almost nothing", not only on zero. A unit can cross
+    // into Evidence mode on the strength of a few competitor channels
+    // whose videos are years old, and then show 1 row for the last
+    // thirty days. That is not empty, but it is just as confusing, and
+    // the fix is the same one click.
+    if ($showing > 0 && $showing >= 10) return;
+
+    $unit = (int)($f['unit'] ?? 0);
+    $scope = ''; $args = [];
+    if ($unit > 0) {
+        $scope = " AND (m.sbu_id = ? OR EXISTS (
+                    SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+                     WHERE bm.brand_id = m.brand_id AND mk.sbu_id = ?))";
+        $args = [$unit, $unit];
+    }
+
+    try {
+        // Anything at all for this unit, ever?
+        $ever = Db::row("SELECT COUNT(*) n, MIN(DATE(m.said_at)) lo, MAX(DATE(m.said_at)) hi
+                           FROM sl_mention m WHERE 1=1 $scope", $args);
+        $verified = (int)Db::one("SELECT COUNT(*) FROM sl_mention m
+                                   WHERE m.evidence='VERIFIED' AND m.url<>'' $scope", $args, 0);
+    } catch (Throwable) {
+        return;
+    }
+
+    $n = (int)($ever['n'] ?? 0);
+
+    // Nothing more to offer than what is already on screen.
+    if ($showing > 0 && $n <= $showing * 2) return;
+
+    if ($n === 0) {
+        notice('<strong>Nothing has been collected for ' . e(Unit::name()) . ' yet.</strong> '
+            . 'Link a YouTube channel on <a href="channels.php?platform=YOUTUBE">Channels</a> — '
+            . 'paste the channel URL and it pulls straight away, no API key needed. '
+            . 'Press coverage arrives from <span class="kbd">php bin/sweep.php --only=news</span>.', 'warn');
+        return;
+    }
+
+    // Data exists, but not in this window.
+    $wide = fq($f, ['from' => (string)$ever['lo'], 'to' => (string)$ever['hi']]);
+    $msg = '<strong>No ' . e($what) . ' for ' . e(Unit::name()) . ' between '
+         . e(date('j M', strtotime((string)$f['from']))) . ' and '
+         . e(date('j M Y', strtotime((string)$f['to']))) . '.</strong> ';
+
+    $msg .= 'There are ' . number_format($n) . ' on file from '
+          . e(date('M Y', strtotime((string)$ever['lo']))) . ' to '
+          . e(date('M Y', strtotime((string)$ever['hi']))) . '. '
+          . '<a href="?' . e($wide) . '">Show the whole period</a>.';
+
+    if (!empty($f['verified']) && $verified === 0) {
+        $msg .= ' Evidence mode is also on and this unit has no linked channel yet — '
+              . '<a href="?' . e(fq($f, ['unverified' => '1'])) . '">include unverifiable items</a>.';
+    }
+
+    notice($msg, 'warn');
+}
+
 /* ============================================================
    Page chrome
    ============================================================ */

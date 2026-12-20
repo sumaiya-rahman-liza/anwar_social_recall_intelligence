@@ -44,6 +44,7 @@ $fAll = $f; $fAll['verified'] = false;
 evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['mentions'],
                (int)Insights::headline($fAll)['mentions']);
 ?>
+<?php emptyHint($f, 'mentions', (int)$now['mentions']); ?>
 <?php demoBanner($demoN, $f); ?>
 
 <?php card_open('Mention volume over time', 'all tracked brands'); ?>

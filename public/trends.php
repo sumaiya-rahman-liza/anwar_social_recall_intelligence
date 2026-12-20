@@ -27,6 +27,7 @@ shell_head('Trends', 'trends.php', ['Intelligence']);
 </p>
 
 <?php filterBar($f); ?>
+<?php emptyHint($f, 'mentions', count($topics)); ?>
 <?php demoBanner($demoN, $f); ?>
 
 <div class="grid g2">

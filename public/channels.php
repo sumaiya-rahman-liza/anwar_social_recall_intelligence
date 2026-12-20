@@ -38,7 +38,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $extId  = trim((string)($_POST['external_id'] ?? ''));
             $url    = trim((string)($_POST['url'] ?? ''));
 
-            if ($handle === '' && $extId === '') {
+            if ($msgTone === 'bad') {
+                // the resolver guard refused; leave the channel as it was
+            } elseif ($handle === '' && $extId === '') {
                 BrandRegistry::clearHandle($channelId);
                 $msg = 'Cleared — that channel is back to being untracked.';
                 $msgTone = 'warn';
@@ -53,10 +55,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $yt = new YouTubeFeedCollector();
                         $res = $yt->resolve($ref);
                         if ($res['ok']) {
-                            $extId = $res['channel_id'];
-                            if ($res['title'] !== '') $handle = $res['title'];
-                            $url = 'https://www.youtube.com/channel/' . $extId;
-                            $ytResolved = $res;
+                            // Guard against a confident wrong answer.
+                            // Resolving "@BSRM" returns a channel called
+                            // "Brahian Roman" -- real, correctly
+                            // resolved, and nothing to do with the steel
+                            // company. Ticking "I have opened it" is the
+                            // override for the cases a person knows are
+                            // right anyway.
+                            $chk = YouTubeFeedCollector::nameMatches(
+                                (string)$ch['brand_name'], (string)$res['title']);
+                            if (!$chk['ok'] && empty($_POST['verified'])) {
+                                $msg = $chk['reason'];
+                                $msgTone = 'bad';
+                                $extId = '';
+                            } else {
+                                $extId = $res['channel_id'];
+                                if ($res['title'] !== '') $handle = $res['title'];
+                                $url = 'https://www.youtube.com/channel/' . $extId;
+                                $ytResolved = $res;
+                            }
                         } else {
                             $msg = $res['error'];
                             $msgTone = 'bad';
