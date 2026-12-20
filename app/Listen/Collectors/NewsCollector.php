@@ -79,7 +79,7 @@ final class NewsCollector extends Collector
         foreach (Db::rows($sql, $args) as $b) {
             $logId = $this->logStart(null);
             try {
-                $n = $this->searchBrand((string)$b['name'], (int)$b['id'], $days);
+                $n = $this->searchBrand((string)$b['name'], (string)$b['company'], (int)$b['id'], $days);
                 $out['stories'] += $n;
                 $out['terms']++;
                 $this->logEnd($logId, true, $n);
@@ -91,12 +91,41 @@ final class NewsCollector extends Collector
         return $out;
     }
 
-    /** One brand's coverage. */
-    public function searchBrand(string $brand, int $brandId, int $days = 30): int
+    /**
+     * One brand's coverage.
+     *
+     * Takes the legal entity as well as the brand name, because for the
+     * names that are ordinary English words the entity is the only thing
+     * that identifies the company. isRelevant()'s own note said as much:
+     * searching "Smart" and filtering afterwards is a losing game, and
+     * where the register has "Smart Pipes Ltd" we should be asking about
+     * that instead. Blank company falls back to the brand name, which is
+     * the case for the thirteen competitors Sales has yet to confirm.
+     */
+    public function searchBrand(string $brand, string $company, int $brandId, int $days = 30): int
     {
-        // Quoting the brand and pinning the country keeps "Crown" from
-        // returning royal news and "Fresh" from returning groceries.
-        $q = '"' . $brand . '" (Bangladesh OR cement OR steel OR construction OR rod)';
+        // Bangladesh is REQUIRED, not one option among several.
+        //
+        // This was `"brand" (Bangladesh OR cement OR steel OR ...)`, and
+        // the OR is what let the rest of the world in: a headline
+        // carrying the brand word and "construction" satisfied the
+        // clause without ever mentioning Bangladesh. A1 Polymer's press
+        // screen ended up holding a $345M Texas nuclear build, a Hong
+        // Kong smart-construction briefing and a Gyeonggi school-safety
+        // procurement -- none of them about a Bangladeshi pipe market,
+        // all of them indistinguishable from real coverage in a table.
+        //
+        // hl/gl/ceid below localise Google's ranking; they do not
+        // restrict the result set, so the restriction has to be in the
+        // query itself.
+        // For an ambiguous name, ask about the company instead of the
+        // word. "Smart" returns government IT policy and Korean school
+        // equipment; "Smart Pipes Ltd" returns the pipe maker.
+        $term = $brand;
+        $company = trim($company);
+        if ($company !== '' && self::isAmbiguousName($brand)) $term = $company;
+
+        $q = '"' . $term . '" Bangladesh';
 
         $url = Http::url(self::FEED, ['q' => $q, 'hl' => 'en-BD', 'gl' => 'BD', 'ceid' => 'BD:en']);
         $r = Http::get($url, ['Accept: application/rss+xml, application/xml, text/xml']);
@@ -212,28 +241,71 @@ final class NewsCollector extends Collector
         // programme) and "Smart Construction" (a Hong Kong story):
         // whole-word, and with both country and industry context, yet
         // nothing to do with the pipe brand. For these names the
-        // country or a business word is not enough — the headline has
+        // country or a business word is not enough â€” the headline has
         // to be about the industry itself.
         //
         // Every name on this list is also one of the competitors the
         // brand register flags as having no confirmed legal entity.
-        // Once Sales confirms who "Smart" actually is, searching the
-        // company name instead will solve this properly; until then,
-        // recall is traded for precision deliberately.
-        static $ambiguous = ['smart', 'crown', 'fresh', 'aman', 'tiger', 'lira', 'scan',
-                             'premier', 'diamond', 'woodland', 'import'];
-        if (in_array($b, $ambiguous, true)) {
-            return (bool)preg_match('/' . $industry . '/u', $t);
+        // Where the register DOES carry an entity, searchBrand() now
+        // queries that instead, which is the real fix; this stays as the
+        // guard for the ones still unconfirmed.
+        if (self::isAmbiguousName($brand) && !preg_match('/' . $industry . '/u', $t)) {
+            return false;
+        }
+
+        // 5. It has to be Bangladesh.
+        //
+        // The three tests below used to be alternatives -- industry OR
+        // business OR country -- so a foreign story about the right
+        // industry passed on the industry test alone. This portal
+        // reports a Bangladeshi market to a Bangladeshi marketing
+        // department; coverage from anywhere else is noise no matter how
+        // on-topic it reads.
+        //
+        // Bangladesh is established either by the headline saying so or
+        // by the story coming from a Bangladeshi outlet, which is itself
+        // the claim that it is domestic news.
+        $o = mb_strtolower($outlet);
+        $bdOutlet = (bool)preg_match('/bangladesh|dhaka|prothom|daily star|bdnews|new age|financial express|'
+                                   . 'business standard|tribune|new nation|observer|samakal|ittefaq|jugantor|'
+                                   . 'bss|bangla|risingbd|dhakapost|jagonews|somoy|channel i|independent bd/u', $o);
+        $bdHeadline = (bool)preg_match('/' . $country . '/u', $t);
+        if (!$bdOutlet && !$bdHeadline) return false;
+
+        // 6. And a named foreign place overrides a Bangladeshi outlet.
+        //
+        // Bangladeshi papers carry world news. "Hong Kong and Guangdong
+        // Expand Collaboration on Smart Construction" is a real headline
+        // that cleared every test above on the industry word alone.
+        if (preg_match('/\b(texas|california|florida|hong kong|guangdong|gyeonggi|seoul|korea|'
+                     . 'japan|china\b|vietnam|thailand|indonesia|malaysia|singapore|pakistan|'
+                     . 'sri lanka|nepal|myanmar|kenya|nigeria|egypt|turkey|russia|ukraine|'
+                     . 'australia|canada|brazil|mexico|europe|eu\b|uk\b|britain|london|'
+                     . 'new york|dubai|saudi|qatar|uae)\b/u', $t)
+            && !$bdHeadline) {
+            return false;
         }
 
         if (preg_match('/' . $industry . '/u', $t)) return true;
         if (preg_match('/' . $business . '/u', $t)) return true;
-        if (preg_match('/' . $country . '/u', $t)) return true;
 
-        // A Bangladeshi outlet is itself context.
-        $o = mb_strtolower($outlet);
-        return (bool)preg_match('/bangladesh|dhaka|prothom|daily star|bdnews|new age|financial express|'
-                              . 'business standard|tribune|new nation|observer|samakal|ittefaq|jugantor/u', $o);
+        // Domestic, names the brand, and carries no industry or business
+        // word: kept only when the headline itself places it in
+        // Bangladesh, so an outlet's world-news page cannot sneak in.
+        return $bdHeadline;
+    }
+
+    /**
+     * Is this brand name an ordinary English word?
+     *
+     * Shared by the query builder and the relevance gate so the two
+     * cannot disagree about which names need special handling.
+     */
+    public static function isAmbiguousName(string $brand): bool
+    {
+        static $ambiguous = ['smart', 'crown', 'fresh', 'aman', 'tiger', 'lira', 'scan',
+                             'premier', 'diamond', 'woodland', 'import'];
+        return in_array(mb_strtolower(trim($brand)), $ambiguous, true);
     }
 
     /** Find or create the outlet. */
