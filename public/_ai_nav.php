@@ -121,8 +121,17 @@ function aiReadiness(?array $audit): void
     $broken = array_values(array_filter($live, static fn($e) => trim((string)$e['last_error']) !== ''));
 
     if ($broken) {
-        notice('<strong>' . e($broken[0]['name']) . ' last failed:</strong> '
-            . e((string)$broken[0]['last_error']) . ' Check the key on <a href="setup.php">Setup</a>.', 'bad');
+        // One engine failing is not the section failing: say which one,
+        // say how many are fine, and keep it short -- a full quota
+        // error body on every screen reads as if everything is broken.
+        $okCount = count($live) - count($broken);
+        $msg = $okCount > 0
+            ? sprintf('%s is failing (%s). The other %d engine(s) are fine.',
+                e($broken[0]['name']), e(mb_substr((string)$broken[0]['last_error'], 0, 140)),
+                $okCount)
+            : sprintf('%s last failed: %s. Check the key on <a href="setup.php">Setup</a>.',
+                e($broken[0]['name']), e(mb_substr((string)$broken[0]['last_error'], 0, 200)));
+        notice('<strong>' . $msg . '</strong>', $okCount > 0 ? 'info' : 'bad');
     }
 
     if (!$audit) {
