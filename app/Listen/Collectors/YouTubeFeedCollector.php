@@ -447,6 +447,12 @@ final class YouTubeFeedCollector extends Collector
      */
     private const PACE_US = 1_500_000;
 
+    /** Ceiling on the backoff, so a sweep cannot crawl indefinitely. */
+    private const PACE_MAX_US = 16_000_000;
+
+    /** How many times to come back for the channels still being refused. */
+    private const MAX_PASSES = 3;
+
     /**
      * Read every resolved YouTube channel.
      *
@@ -469,38 +475,84 @@ final class YouTubeFeedCollector extends Collector
         $sql .= " ORDER BY FIELD(b.kind,'OWN','COMPETITOR'), b.name";
 
         $rows = Db::rows($sql, $args);
-        $throttled = 0;
 
-        foreach ($rows as $i => $ch) {
-            if ($i > 0) usleep(self::PACE_US);
+        // EVERY CHANNEL GETS TRIED. BEING THROTTLED IS NOT A REASON TO STOP.
+        //
+        // An earlier version gave up after three consecutive 503s, on the
+        // grounds that carrying on only lengthens the cooldown. That
+        // protects the endpoint and abandons the job: twenty channels
+        // went unread because the first three were unlucky, and whether
+        // a brand got collected came down to where it fell in the
+        // alphabet.
+        //
+        // So back off instead of bailing. A 503 doubles the wait, up to
+        // a ceiling; a success resets it. The sweep slows down under
+        // pressure and speeds up when the pressure lifts, which is what
+        // the 503 is actually asking for -- it means "not so fast", not
+        // "go away".
+        //
+        // Then the ones still refused get another pass, because the
+        // block is temporary and by the end of a slow sweep it has often
+        // already lifted. Passes continue while each one is still
+        // rescuing channels, so the work stops when it is done rather
+        // than when something went wrong.
+        $pending = $rows;
+        $pass = 0;
+        $pace = self::PACE_US;
 
-            $r = $this->collect($ch, $days);
-            $out['channels']++;
-            $out['videos'] += (int)$r['items'];
-            if (!$r['ok']) $out['errors'][] = $ch['brand_name'] . ': ' . $r['error'];
+        while ($pending && $pass < self::MAX_PASSES) {
+            $pass++;
+            $stillFailing = [];
 
-            // Once the endpoint starts refusing, every remaining channel
-            // will be refused too, and carrying on only lengthens the
-            // cooldown we are already serving. Stop, and say so, rather
-            // than writing one failure per brand into sl_sync_log and
-            // leaving the Channels screen implying 23 dead channels.
-            if (!$r['ok'] && str_contains((string)$r['error'], '503')) {
-                if (++$throttled >= 3) {
-                    $left = count($rows) - $i - 1;
-                    $out['throttled'] = true;
-                    if ($left > 0) {
-                        $out['errors'][] = sprintf(
-                            'Stopped after 3 consecutive 503s with %d channel(s) unread. YouTube has '
-                            . 'rate-limited this IP on the feed endpoint; it clears on its own in a few '
-                            . 'hours. Re-run then, or set a YOUTUBE_API_KEY to read channels through the '
-                            . 'Data API instead, which is quota-metered rather than throttled.', $left);
-                    }
-                    break;
+            foreach ($pending as $i => $ch) {
+                if ($i > 0 || $pass > 1) usleep($pace);
+
+                $r = $this->collect($ch, $days);
+                if ($pass === 1) $out['channels']++;
+                $out['videos'] += (int)$r['items'];
+
+                if ($r['ok']) {
+                    $pace = self::PACE_US;            // pressure lifted
+                    continue;
                 }
-            } else {
-                $throttled = 0;
+
+                if (self::isThrottle((string)$r['error'])) {
+                    $pace = (int)min($pace * 2, self::PACE_MAX_US);
+                    $stillFailing[] = $ch;            // worth another pass
+                } else {
+                    // A dead channel id or unparseable feed will not fix
+                    // itself by waiting, so it is reported once and not
+                    // retried -- retrying it is the one thing that would
+                    // waste the sweep's time without helping anybody.
+                    $out['errors'][] = $ch['brand_name'] . ': ' . $r['error'];
+                }
             }
+
+            // No channel recovered this pass: the block is still on, and
+            // another identical pass would only confirm it.
+            if (count($stillFailing) === count($pending)) {
+                $pending = $stillFailing;
+                break;
+            }
+            $pending = $stillFailing;
         }
+
+        foreach ($pending as $ch) {
+            $out['errors'][] = $ch['brand_name'] . ': still rate-limited after ' . $pass
+                . ' pass(es). YouTube throttles the feed endpoint per IP and it clears on its own, '
+                . 'usually within a few hours. Re-run then, or set a YOUTUBE_API_KEY to read through '
+                . 'the Data API, which is quota-metered rather than throttled.';
+        }
+        $out['throttled'] = $pending !== [];
         return $out;
+    }
+
+    /** Is this a "slow down" rather than a "this channel is wrong"? */
+    private static function isThrottle(string $error): bool
+    {
+        foreach (['503', '429', '500', '502', '504', 'timed out', 'timeout'] as $needle) {
+            if (stripos($error, $needle) !== false) return true;
+        }
+        return false;
     }
 }

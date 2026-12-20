@@ -131,8 +131,20 @@ try {
         $name = (string)Db::one("SELECT name FROM sl_market WHERE sbu_id = ? LIMIT 1", [$u], '') ?: "unit $u";
         $say("---- business unit $u ----");
 
-        $r = AiRecall::runAudit($u, $codes, $max,
-            sprintf('Scheduled audit, unit %d, %s', $u, date('j M Y')));
+        // Isolated per unit. runAudit() already survives a dead engine
+        // and a bad answer, but a database hiccup or an out-of-memory
+        // parse would otherwise abandon every unit after this one -- and
+        // the later units are not the ones with the problem.
+        try {
+            $r = AiRecall::runAudit($u, $codes, $max,
+                sprintf('Scheduled audit, unit %d, %s', $u, date('j M Y')));
+        } catch (Throwable $e) {
+            $failed++;
+            $say('  FAILED: ' . $e->getMessage() . ' — carrying on with the next unit');
+            Db::run("UPDATE sl_ai_audit SET state='FAILED', finished_at=NOW()
+                      WHERE sbu_id = ? AND state='RUNNING'", [$u]);
+            continue;
+        }
 
         if (!$r['ok']) {
             $failed++;

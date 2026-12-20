@@ -68,6 +68,31 @@ $runId = bin2hex(random_bytes(16));
 $totals = ['videos' => 0, 'comments' => 0, 'stories' => 0, 'quota' => 0];
 $errors = [];
 
+/*
+ * ONE STEP FAILING MUST NOT TAKE THE RUN WITH IT.
+ *
+ * Everything below used to sit inside a single try, so a throw while
+ * sweeping unit 1's press lost units 2, 3 and 4 as well -- the three
+ * units that were about to work. A sweep is a list of independent jobs
+ * against half a dozen third-party endpoints, every one of which will
+ * eventually time out or rate-limit, and a run that abandons the rest
+ * of the list on the first of those collects less the more sources it
+ * has.
+ *
+ * So each job is isolated: it records why it failed and the next one
+ * starts. The exit code at the end still reports that something went
+ * wrong, which is the part that matters for cron.
+ */
+$step = static function (string $label, callable $fn) use (&$errors, $say) {
+    try {
+        return $fn();
+    } catch (Throwable $e) {
+        $errors[] = $label . ': ' . $e->getMessage();
+        $say('  ! ' . $label . ' failed: ' . $e->getMessage() . ' — carrying on');
+        return null;
+    }
+};
+
 try {
     $yt   = new YouTubeListenCollector($runId);
     $news = new NewsCollector($runId);
@@ -84,25 +109,31 @@ try {
         $say("---- business unit $u ----");
 
         if (($only === 'all' || $only === 'youtube') && $yt->ready()) {
-            $r = $yt->sweep($u, $terms, $days);
-            $totals['videos'] += $r['mentions'];
-            $say(sprintf('  YouTube search: %d term(s), %d mention(s), %d quota units',
-                $r['terms'], $r['mentions'], $r['quota']));
-            foreach ($r['errors'] as $e) $errors[] = "unit $u youtube: $e";
+            $r = $step("unit $u youtube", static fn() => $yt->sweep($u, $terms, $days));
+            if ($r) {
+                $totals['videos'] += $r['mentions'];
+                $say(sprintf('  YouTube search: %d term(s), %d mention(s), %d quota units',
+                    $r['terms'], $r['mentions'], $r['quota']));
+                foreach ($r['errors'] as $e) $errors[] = "unit $u youtube: $e";
+            }
         }
 
         if (($only === 'all' || $only === 'comments') && $yt->ready()) {
-            $r = $yt->commentsForTrackedVideos($u, 20, max($days, 45));
-            $totals['comments'] += $r['comments'];
-            $say(sprintf('  YouTube comments: %d video(s), %d comment(s)', $r['videos'], $r['comments']));
-            foreach ($r['errors'] as $e) $errors[] = "unit $u comments: $e";
+            $r = $step("unit $u comments", static fn() => $yt->commentsForTrackedVideos($u, 20, max($days, 45)));
+            if ($r) {
+                $totals['comments'] += $r['comments'];
+                $say(sprintf('  YouTube comments: %d video(s), %d comment(s)', $r['videos'], $r['comments']));
+                foreach ($r['errors'] as $e) $errors[] = "unit $u comments: $e";
+            }
         }
 
         if ($only === 'all' || $only === 'news') {
-            $r = $news->sweep($u, 20, $days);
-            $totals['stories'] += $r['stories'];
-            $say(sprintf('  Press: %d brand(s) searched, %d story(ies)', $r['terms'], $r['stories']));
-            foreach ($r['errors'] as $e) $errors[] = "unit $u news: $e";
+            $r = $step("unit $u news", static fn() => $news->sweep($u, 20, $days));
+            if ($r) {
+                $totals['stories'] += $r['stories'];
+                $say(sprintf('  Press: %d brand(s) searched, %d story(ies)', $r['terms'], $r['stories']));
+                foreach ($r['errors'] as $e) $errors[] = "unit $u news: $e";
+            }
         }
     }
 
@@ -119,8 +150,10 @@ try {
 
     if (!isset($opt['no-alerts'])) {
         foreach ($units as $u) {
-            $a = AlertEngine::run($u);
-            if ($a['fired'] > 0) {
+            // Per unit, so a rule that throws on one unit's data still
+            // leaves the other three evaluated.
+            $a = $step("unit $u alarms", static fn() => AlertEngine::run($u));
+            if ($a && $a['fired'] > 0) {
                 $say(sprintf('  unit %d: %d alarm(s) fired', $u, $a['fired']));
                 foreach ($a['alerts'] as $t) echo "      ! $t\n";
             }
