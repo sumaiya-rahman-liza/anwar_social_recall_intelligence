@@ -46,7 +46,7 @@ CREATE TABLE sl_ai_engine (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   code        VARCHAR(30)  NOT NULL UNIQUE,
   name        VARCHAR(80)  NOT NULL,
-  kind        ENUM('OPENAI','GEMINI','ANTHROPIC','PERPLEXITY','CUSTOM') NOT NULL DEFAULT 'OPENAI',
+  kind        ENUM('OPENAI','GEMINI','ANTHROPIC','PERPLEXITY','CLOUDFLARE','CUSTOM') NOT NULL DEFAULT 'OPENAI',
   endpoint    VARCHAR(300) NOT NULL DEFAULT '',
   model       VARCHAR(120) NOT NULL DEFAULT '',
   -- Sealed with Crypto, same format as every other secret here.
@@ -68,7 +68,12 @@ INSERT INTO sl_ai_engine (code, name, kind, endpoint, model, browses, accent, so
  ('deepseek',   'DeepSeek',          'OPENAI',     'https://api.deepseek.com/chat/completions',                'deepseek-chat',        0, '#4d6bfe', 3),
  ('perplexity', 'Perplexity',        'PERPLEXITY', 'https://api.perplexity.ai/chat/completions',               'sonar',                1, '#20808d', 4),
  ('anthropic',  'Claude (Anthropic)','ANTHROPIC',  'https://api.anthropic.com/v1/messages',                    'claude-sonnet-4-5',    0, '#d97757', 5),
- ('grok',       'Grok (xAI)',        'OPENAI',     'https://api.x.ai/v1/chat/completions',                     'grok-2-latest',        0, '#111827', 6);
+ ('grok',       'Grok (xAI)',        'OPENAI',     'https://api.x.ai/v1/chat/completions',                     'grok-2-latest',        0, '#111827', 6),
+ -- Cloudflare Workers AI: a free daily allowance, and an independent
+ -- model family (Llama) rather than another frontier lab -- which
+ -- makes it a genuinely different opinion rather than a second vote
+ -- from the same training data.
+ ('cloudflare', 'Llama (Cloudflare)','CLOUDFLARE', 'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', 0, '#f6821f', 7);
 
 
 -- ------------------------------------------------------------

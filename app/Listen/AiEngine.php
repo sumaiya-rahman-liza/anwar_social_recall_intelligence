@@ -132,6 +132,21 @@ final class AiEngine
                      'anthropic-version: 2023-06-01'],
                     $url,
                 ],
+                'CLOUDFLARE' => [
+                    // Workers AI speaks the chat-completions dialect
+                    // but nests its reply under `result`, and the
+                    // account id is part of the path rather than a
+                    // header.
+                    json_encode([
+                        'messages' => [
+                            ['role' => 'system', 'content' => $system],
+                            ['role' => 'user',   'content' => $question],
+                        ],
+                        'max_tokens' => 1200, 'temperature' => 0.3,
+                    ], JSON_UNESCAPED_UNICODE),
+                    ['Content-Type: application/json', 'Authorization: Bearer ' . $key],
+                    str_replace('{account}', Env::get('CF_ACCOUNT_ID', ''), $url) . '/' . $model,
+                ],
                 default => [   // OPENAI, PERPLEXITY, CUSTOM
                     json_encode([
                         'model' => $model, 'temperature' => 0.3, 'max_tokens' => 1200,
@@ -157,9 +172,11 @@ final class AiEngine
 
             $j = $r['json'] ?? [];
             $text = match ($kind) {
-                'GEMINI'    => (string)($j['candidates'][0]['content']['parts'][0]['text'] ?? ''),
-                'ANTHROPIC' => (string)($j['content'][0]['text'] ?? ''),
-                default     => (string)($j['choices'][0]['message']['content'] ?? ''),
+                'GEMINI'     => (string)($j['candidates'][0]['content']['parts'][0]['text'] ?? ''),
+                'ANTHROPIC'  => (string)($j['content'][0]['text'] ?? ''),
+                'CLOUDFLARE' => (string)($j['result']['choices'][0]['message']['content']
+                                  ?? ($j['result']['response'] ?? '')),
+                default      => (string)($j['choices'][0]['message']['content'] ?? ''),
             };
 
             // Perplexity returns the pages it read. Appended so the
