@@ -67,6 +67,10 @@ final class Insights
             'verified'  => isset($q['unverified'])
                 ? (string)$q['unverified'] !== '1'
                 : self::hasVerified($unit),
+            // Set by the screens that report on us rather than on the
+            // market. Not reader-settable: which brands a screen is
+            // about is a property of the screen, not a filter.
+            'own'       => false,
             'platform'  => $arr($q['platform'] ?? null),
             'topic'     => $arr($q['topic'] ?? null),
             'intent'    => $arr($q['intent'] ?? null),
@@ -153,6 +157,20 @@ final class Insights
         // be shown to a sceptic, so by default it is not counted.
         if (!empty($f['verified'])) {
             $sql .= " AND $a.evidence = 'VERIFIED' AND $a.url <> ''";
+        }
+
+        // Ours only, for the screens that are about us.
+        //
+        // Brand health says "whether sentiment about Anwar brands is
+        // improving" and then counted every brand in the unit, so 85-95%
+        // of its mentions were competitors: unit 2's net sentiment was
+        // 627 Shah/Crown/Bashundhara mentions against 34 of our own, and
+        // a bad week for Shah Cement read as a bad week for us. Share of
+        // voice, Competitors and Trends are market-wide on purpose and
+        // must not set this -- the market is the thing they measure.
+        if (!empty($f['own'])) {
+            $sql .= " AND EXISTS (SELECT 1 FROM sl_brand b3
+                                   WHERE b3.id = $a.brand_id AND b3.kind = 'OWN')";
         }
 
         // The active unit. A competitor belongs to every unit whose

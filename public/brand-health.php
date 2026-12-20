@@ -7,6 +7,10 @@ Auth::require();
 
 $scope = Auth::scope();
 $f     = Insights::filter($_GET, $scope);
+// This screen is about Anwar, not about the market. Without this it
+// counted every brand in the unit, so a bad week for Shah Cement read
+// as a bad week for us.
+$f['own'] = true;
 $prev  = Insights::previous($f);
 
 $now   = Insights::headline($f);
