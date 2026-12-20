@@ -72,6 +72,21 @@ final class AiRecall
             [$sbuId, $label ?: ('Audit ' . date('j M Y, H:i')),
              implode(',', array_column($engines, 'code')), count($questions)]);
         $auditId = (int)Db::pdo()->lastInsertId();
+
+        // Refuse to collect against an audit id of 0.
+        //
+        // Every answer, brand mention and citation carries this id, so a
+        // zero here does not fail here -- it fails one statement later
+        // as "a foreign key constraint fails on sl_ai_answer", which
+        // reads as a corrupt database and sends the reader looking at
+        // the wrong table entirely. The only honest moment to stop is
+        // the moment the id is known to be wrong.
+        if ($auditId <= 0) {
+            $out['errors'][] = 'The audit row was written but its id came back as 0, so nothing '
+                             . 'could be attributed to it. Nothing was collected.';
+            return $out;
+        }
+
         $out['audit_id'] = $auditId;
 
         $brands = self::brandIndex($sbuId);
