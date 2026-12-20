@@ -72,12 +72,22 @@ try {
     exit(1);
 }
 
-// Table => the date column that caps how far back we mirror.
-$tables = [
-    'users'         => null,
-    'sbu'           => null,
-    'roles'         => null,
-    'divisions'     => null,
+// Fixed column lists for the shared office tables: only what the
+// portal actually reads, so a wider office schema cannot collide
+// with the portal's own stand-in columns. These converge with
+// REPLACE -- the office copy is the one that must win.
+$fixedTables = [
+    'users'     => ['id', 'staff_id', 'full_name', 'password_hash', 'role_id',
+                    'division_id', 'sbu_id', 'is_super_admin', 'approval_status', 'status'],
+    'sbu'       => ['id', 'code', 'name', 'short_name', 'logo_file', 'accent',
+                    'code_prefix', 'status', 'sort_order'],
+    'roles'     => ['id', 'name'],
+    'divisions' => ['id', 'code', 'name', 'is_national'],
+];
+
+// dm_* tables are mirrored whole, and the portal's stand-in needs
+// their schema too, so SHOW CREATE TABLE goes along with the rows.
+$mirrorTables = [
     'dm_pages'      => null,
     'dm_posts'      => 'created_time',
     'dm_post_stats' => 'snap_date',
@@ -89,11 +99,38 @@ $sqlOut = '';
 $rows = 0;
 $byTable = [];
 
-foreach ($tables as $tbl => $dateCol) {
+foreach ($fixedTables as $tbl => $cols) {
     if (!$pdo->query("SHOW TABLES LIKE '{$tbl}'")->fetchColumn()) {
         $say("skip {$tbl} (absent)");
         continue;
     }
+    $n = 0;
+    $sel = $pdo->query("SELECT `" . implode('`,`', $cols) . "` FROM `{$tbl}`");
+    while ($row = $sel->fetch(PDO::FETCH_NUM)) {
+        $vals = [];
+        foreach ($row as $v) {
+            $vals[] = $v === null ? 'NULL' : $pdo->quote((string)$v);
+        }
+        $sqlOut .= "REPLACE INTO `{$tbl}` (`" . implode('`,`', $cols) . "`) VALUES (" . implode(',', $vals) . ");\n";
+        $n++;
+    }
+    $say("{$tbl}: {$n} row(s)");
+    $rows += $n;
+    $byTable[$tbl] = $n;
+}
+
+foreach ($mirrorTables as $tbl => $dateCol) {
+    if (!$pdo->query("SHOW TABLES LIKE '{$tbl}'")->fetchColumn()) {
+        $say("skip {$tbl} (absent)");
+        continue;
+    }
+
+    $create = $pdo->query("SHOW CREATE TABLE `{$tbl}`")->fetch(PDO::FETCH_NUM)[1];
+    $create = preg_replace('/^CREATE TABLE /', 'CREATE TABLE IF NOT EXISTS ', (string)$create, 1);
+    if (preg_match('/AUTO_INCREMENT=\d+/', $create)) {
+        $create = preg_replace('/\s*AUTO_INCREMENT=\d+/', '', $create);
+    }
+    $sqlOut .= $create . ";\n";
 
     $cols = [];
     foreach ($pdo->query("DESCRIBE `{$tbl}`") as $f) $cols[] = $f['Field'];
