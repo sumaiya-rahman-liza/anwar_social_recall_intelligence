@@ -250,6 +250,26 @@ else
   say "news dedup key already present, skipping 008"
 fi
 
+# ---------- derived AI Recall data ----------
+#
+# "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
+# audit and a sister brand in Cement Sheet's. That makes it derived, and
+# derived values go stale whenever the brand register changes -- so a
+# database carried across deploys can hold the right answers attributed
+# to the wrong unit. Cement Sheet read 35% visibility on a run where
+# every brand it named was a sister company, because all three counted
+# as ours.
+#
+# Idempotent and cheap: it rewrites nothing when the attribution is
+# already right, and asks no engine anything, so it is safe on every
+# boot rather than only on first install. The schema check is there
+# because it runs before 005 on a brand-new database.
+HAS_AUDITS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_ai_audit" 2>/dev/null || echo 0)
+if [ "$HAS_AUDITS" != "0" ]; then
+  say "reattributing stored AI audits to their units"
+  php /var/www/html/bin/ai-audit.php --reclassify || say "reclassify failed (continuing)"
+fi
+
 # ---------- demo data ----------
 MENTIONS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_mention" 2>/dev/null || echo 0)
 if [ "$SEED_DEMO" = "true" ] && [ "$MENTIONS" = "0" ]; then
