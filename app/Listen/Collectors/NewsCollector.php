@@ -125,26 +125,28 @@ final class NewsCollector extends Collector
         $company = trim($company);
         if ($company !== '' && self::isAmbiguousName($brand)) $term = $company;
 
-        $n = 0;
-        foreach (['"' . $term . '" Bangladesh', '"' . $term . '"'] as $q) {
-            $got = $this->searchQuery($q, $brand, $brandId, $days);
-            $n += $got;
-            if ($got > 0) break;
-        }
-        return $n;
+        // ONE QUERY, AND IT KEEPS THE COUNTRY ON IT.
+        //
+        // A fallback to a bare `"term"` when the Bangladesh query came
+        // back empty undid the whole point: the brands that return
+        // nothing domestically are precisely the ones whose names are
+        // common words, so the fallback fired exactly where it did the
+        // most damage and refilled the screen with foreign coverage.
+        // An empty result for a brand is the honest answer -- that brand
+        // was not in the Bangladeshi press this period.
+        return $this->searchQuery('"' . $term . '" Bangladesh', $brand, $brandId, $days, $company);
     }
 
     /**
      * One query against the feed.
      *
-     * The bare-name query exists because the Bangladesh-pinned one
-     * misses the commonest kind of trade press: "BSRM okays 55pc cash
-     * dividend" never names the country. It is domestic by virtue of
-     * its outlet, which is exactly what isRelevant() checks, so the
-     * fallback can only let through stories that already pass the
-     * Bangladesh gate.
+     * The Bangladesh-pinned query still finds "BSRM okays 55pc cash
+     * dividend", which never names the country, because Google ranks on
+     * the whole article rather than the headline alone. Domesticity is
+     * then confirmed per item by isRelevant(), which reads the outlet.
      */
-    private function searchQuery(string $q, string $brand, int $brandId, int $days): int
+    private function searchQuery(string $q, string $brand, int $brandId, int $days,
+                                 string $company = ''): int
     {
         $url = Http::url(self::FEED, ['q' => $q, 'hl' => 'en-BD', 'gl' => 'BD', 'ceid' => 'BD:en']);
         $r = Http::get($url, ['Accept: application/rss+xml, application/xml, text/xml']);
@@ -200,7 +202,7 @@ final class NewsCollector extends Collector
             if ($outlet === '') $outlet = 'Unknown outlet';
             if ($title === '') continue;
 
-            if (!self::isRelevant($title, $brand, $outlet)) continue;
+            if (!self::isRelevant($title, $brand, $outlet, $company)) continue;
 
             $outletId = $this->outlet($outlet);
             Db::run(
@@ -243,11 +245,23 @@ final class NewsCollector extends Collector
      * competitive-intelligence feed is a reason to stop trusting the
      * whole screen.
      */
-    public static function isRelevant(string $title, string $brand, string $outlet = ''): bool
+    public static function isRelevant(string $title, string $brand, string $outlet = '',
+                                      string $company = ''): bool
     {
         $t = mb_strtolower($title);
         $b = mb_strtolower(trim($brand));
         if ($b === '') return false;
+
+        // The legal entity settles it on its own.
+        //
+        // "PHP" needs an industry word to be believed, because it is a
+        // programming language. "PHP Group" needs nothing -- a headline
+        // naming the registered company is about the company, and
+        // demanding "roofing" as well threw away the real coverage along
+        // with the CVE reports. Checked before the ambiguity rule so the
+        // entity can clear it.
+        $co = mb_strtolower(trim($company));
+        $entityNamed = $co !== '' && mb_strlen($co) >= 6 && str_contains($t, $co);
 
         // 1. whole-word match on the brand.
         //
@@ -288,7 +302,8 @@ final class NewsCollector extends Collector
         // Where the register DOES carry an entity, searchBrand() now
         // queries that instead, which is the real fix; this stays as the
         // guard for the ones still unconfirmed.
-        if (self::isAmbiguousName($brand) && !preg_match('/' . $industry . '/u', $t)) {
+        if (!$entityNamed && self::isAmbiguousName($brand)
+            && !preg_match('/' . $industry . '/u', $t)) {
             return false;
         }
 
@@ -342,8 +357,28 @@ final class NewsCollector extends Collector
      */
     public static function isAmbiguousName(string $brand): bool
     {
-        static $ambiguous = ['smart', 'crown', 'fresh', 'aman', 'tiger', 'lira', 'scan',
-                             'premier', 'diamond', 'woodland', 'import'];
+        static $ambiguous = [
+            // ordinary English words
+            'smart', 'crown', 'fresh', 'aman', 'tiger', 'lira', 'scan',
+            'premier', 'diamond', 'woodland', 'import',
+            // PLACE NAMES, which are worse than common words because the
+            // country test cannot catch them -- they ARE Bangladesh.
+            // Shyamoli is a Dhaka neighbourhood, so Cement Sheet's press
+            // screen filled with "Bus catches fire in Dhaka's Shyamoli",
+            // "Pvt car driver detained with four crude bombs in Dhaka's
+            // Shyamoli" and two more of the same: domestic, correctly
+            // brand-matched, from real papers, and nothing whatever to do
+            // with roofing sheet. Madina and Mirpur collide the same way.
+            'shyamoli', 'shymoli', 'madina', 'mirpur', 'hatim', 'matador',
+            // And an initialism that belongs to something far more
+            // newsworthy than a roofing company. PHP Group is a real
+            // Chattogram conglomerate, but "PHP" is a programming
+            // language, so a week when a CVE lands fills Cement Sheet's
+            // press with "Bangladesh Bank website still offline over
+            // global PHP security flaw" -- domestic, correctly matched,
+            // from Prothom Alo and Bonik Barta, and about web servers.
+            'php',
+        ];
         return in_array(mb_strtolower(trim($brand)), $ambiguous, true);
     }
 

@@ -118,20 +118,63 @@ function aiReadiness(?array $audit): void
     }
 
     $names = implode(', ', array_column($live, 'name'));
-    $broken = array_values(array_filter($live, static fn($e) => trim((string)$e['last_error']) !== ''));
+
+    // A spent quota is not a broken key, and must not be reported as
+    // one.
+    //
+    // Every engine with anything in last_error was called "failing" and
+    // its provider's error quoted back -- so a free-tier Gemini key that
+    // had merely used up the day's allowance produced "Gemini is
+    // failing (You exceeded your current quota...)" on all seven AI
+    // screens. The key was never wrong, and there was nothing for a
+    // reader to do except wait; the only effect was to send somebody
+    // looking for a fault that did not exist.
+    //
+    // Three states, three different things to say:
+    //   working   answered without complaint
+    //   spent     key is good, free allowance gone until it resets
+    //   broken    key is wrong, revoked, or the endpoint refused it
+    $working = $spent = $broken = [];
+    foreach ($live as $e) {
+        $err = trim((string)$e['last_error']);
+        if ($err === '')                      $working[] = $e;
+        elseif (AiRecall::isQuotaError($err)) $spent[]   = $e;
+        else                                  $broken[]  = $e;
+    }
+
+    // Providers answer a spent quota with several hundred words of
+    // billing prose. The first sentence is the only part that tells a
+    // reader anything.
+    $firstSentence = static function (string $s): string {
+        $s = trim((string)preg_replace('/\s+/u', ' ', $s));
+        $s = preg_split('/(?<=[.!?])\s/u', $s, 2)[0] ?? $s;
+        return mb_strlen($s) > 200 ? mb_substr($s, 0, 200) . '…' : $s;
+    };
 
     if ($broken) {
-        // One engine failing is not the section failing: say which one,
-        // say how many are fine, and keep it short -- a full quota
-        // error body on every screen reads as if everything is broken.
-        $okCount = count($live) - count($broken);
-        $msg = $okCount > 0
-            ? sprintf('%s is failing (%s). The other %d engine(s) are fine.',
-                e($broken[0]['name']), e(mb_substr((string)$broken[0]['last_error'], 0, 140)),
-                $okCount)
-            : sprintf('%s last failed: %s. Check the key on <a href="setup.php">Setup</a>.',
-                e($broken[0]['name']), e(mb_substr((string)$broken[0]['last_error'], 0, 200)));
-        notice('<strong>' . $msg . '</strong>', $okCount > 0 ? 'info' : 'bad');
+        notice('<strong>' . e((string)$broken[0]['name']) . ' was refused:</strong> '
+            . e($firstSentence((string)$broken[0]['last_error']))
+            . ' Check the key on <a href="setup.php">Setup</a>.',
+            $working ? 'warn' : 'bad');
+    }
+
+    if ($spent) {
+        $one = count($spent) === 1;
+        $spentNames = implode(', ', array_column($spent, 'name'));
+        if ($working) {
+            // Nothing is broken and nothing needs doing, so this is a
+            // note rather than a warning: the measurement still
+            // happened, just on fewer engines.
+            notice('<strong>' . e($spentNames) . '</strong> ' . ($one ? 'has' : 'have')
+                . ' used up ' . ($one ? 'its' : 'their') . ' free daily allowance, so '
+                . ($one ? 'it was' : 'they were') . ' skipped. This audit ran on <strong>'
+                . e(implode(', ', array_column($working, 'name')))
+                . '</strong>. Nothing to fix — free quota resets each day.', 'info');
+        } else {
+            notice('<strong>Every connected engine has used up its free daily allowance.</strong> '
+                . e($spentNames) . ' will answer again once the quota resets. To measure sooner, '
+                . 'add a key for another engine on <a href="setup.php">Setup</a>.', 'warn');
+        }
     }
 
     if (!$audit) {

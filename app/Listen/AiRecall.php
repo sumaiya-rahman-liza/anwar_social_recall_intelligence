@@ -166,7 +166,16 @@ final class AiRecall
      * error loses one engine from one audit, where failing to classify
      * a real exhaustion loses the whole run's wall-clock.
      */
-    private static function isQuotaError(string $error): bool
+    /**
+     * Public because the screens need the same distinction the audit
+     * runner needs. A spent quota and a wrong key both leave an error
+     * on the engine row, but the advice is opposite: one says "check
+     * the key", the other says "wait until tomorrow, and meanwhile the
+     * other engines carry the audit". Telling a reader to check a key
+     * that is perfectly good sends them hunting for a fault that does
+     * not exist.
+     */
+    public static function isQuotaError(string $error): bool
     {
         $e = mb_strtolower($error);
         foreach ([

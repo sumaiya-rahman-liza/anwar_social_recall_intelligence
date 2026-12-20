@@ -137,7 +137,18 @@ final class AiEngine
                 . 'with a short reason for each. If you are unsure, say so.';
 
         $kind  = (string)$engine['kind'];
-        $model = (string)$engine['model'];
+        // AI_MODEL_<CODE> overrides the stored model, exactly as
+        // AI_KEY_<CODE> overrides the stored key.
+        //
+        // Providers retire models faster than a deploy cycle: Google
+        // answered 404 "models/gemini-2.0-flash is no longer available"
+        // and later 429 on gemini-flash-latest while gemini-2.5-flash
+        // still had free quota. Without this the only way to move was
+        // an UPDATE against the live database, so the environment that
+        // already carries the key now carries the model with it.
+        $model = (string)($engine['model'] ?? '');
+        $envModel = Env::get('AI_MODEL_' . strtoupper((string)$engine['code']), '');
+        if ($envModel !== '') $model = $envModel;
         $url   = (string)$engine['endpoint'];
 
         try {
