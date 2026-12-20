@@ -1,0 +1,111 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * The office bridge: real own-Facebook data into this portal.
+ *
+ * The marketing app on the office network holds the five Anwar
+ * Facebook Pages' posts, true reach and classified comments in
+ * aop_mkt (dm_* tables). That database is not reachable from the
+ * cloud, so tools/bridge_push.php -- run on the office box, where
+ * aop_mkt IS reachable -- posts those rows here, and this endpoint
+ * applies them to the local aop_mkt stand-in that this portal reads.
+ *
+ *   POST ?token=<API_TOKEN>
+ *   Content-Encoding: gzip
+ *   body: lines of "INSERT [IGNORE] INTO `table` VALUES (...);"
+ *
+ * Deliberately narrow:
+ *   - Only whitelisted tables are accepted, and only INSERTs. A
+ *     payload that tries anything else is rejected whole.
+ *   - Token auth only; nothing here trusts a session.
+ *   - Rows are INSERT IGNORE'd, so a repeated push converges instead
+ *     of doubling.
+ */
+
+require __DIR__ . '/../app/bootstrap.php';
+
+header('Content-Type: application/json');
+
+$token = (string)($_GET['token'] ?? ($_SERVER['HTTP_X_API_KEY'] ?? ''));
+$expected = Env::get('API_TOKEN', '');
+if ($expected === '' || !hash_equals($expected, $token)) {
+    http_response_code(401);
+    echo json_encode(['ok' => false, 'error' => 'Not authorised. Set API_TOKEN in .env and pass ?token= the same value.']);
+    exit;
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['ok' => false, 'error' => 'POST only.']);
+    exit;
+}
+
+$raw = (string)file_get_contents('php://input');
+if ($raw === '') {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => 'Empty body.']);
+    exit;
+}
+
+$sql = @gzdecode($raw);
+if ($sql === false) {
+    // Accept an uncompressed body too, for testing by hand.
+    $sql = $raw;
+}
+
+$whitelist = [
+    'users' => true, 'sbu' => true, 'roles' => true, 'divisions' => true,
+    'dm_pages' => true, 'dm_posts' => true, 'dm_post_stats' => true,
+    'dm_page_stats' => true, 'dm_comments' => true,
+];
+
+// Split into statements and refuse anything that is not an INSERT
+// into a whitelisted table. This is the entire security model.
+$stmts = [];
+foreach (preg_split('/;\s*\r?\n/', $sql) as $part) {
+    $part = trim($part);
+    if ($part === '') continue;
+    if (!preg_match('/^INSERT\s+(?:IGNORE\s+)?INTO\s+`?([a-z_]+)`?/i', $part, $m)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Rejected: statement is not an INSERT: ' . mb_substr($part, 0, 80)]);
+        exit;
+    }
+    $tbl = strtolower($m[1]);
+    if (!isset($whitelist[$tbl])) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => "Rejected: table not whitelisted: {$tbl}"]);
+        exit;
+    }
+    $stmts[] = [$tbl, $part];
+}
+
+$mkt = Db::mkt();
+if ($mkt === null) {
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => 'Local aop_mkt stand-in is not reachable: ' . Db::mktReason()]);
+    exit;
+}
+
+$applied = 0;
+$byTable = [];
+try {
+    $mkt->beginTransaction();
+    foreach ($stmts as [$tbl, $stmt]) {
+        $n = $mkt->exec($stmt);
+        if ($n === false) {
+            $err = implode(' ', $mkt->errorInfo());
+            throw new RuntimeException("{$tbl}: {$err}");
+        }
+        $applied += $n;
+        $byTable[$tbl] = ($byTable[$tbl] ?? 0) + $n;
+    }
+    $mkt->commit();
+} catch (Throwable $e) {
+    $mkt->rollBack();
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+    exit;
+}
+
+echo json_encode(['ok' => true, 'rows' => $applied, 'tables' => $byTable]);

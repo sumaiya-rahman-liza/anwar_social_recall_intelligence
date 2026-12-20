@@ -64,7 +64,7 @@ CREATE TABLE sl_ai_engine (
 
 INSERT INTO sl_ai_engine (code, name, kind, endpoint, model, browses, accent, sort_order) VALUES
  ('openai',     'ChatGPT (OpenAI)',  'OPENAI',     'https://api.openai.com/v1/chat/completions',               'gpt-4o-mini',          0, '#10a37f', 1),
- ('gemini',     'Gemini (Google)',   'GEMINI',     'https://generativelanguage.googleapis.com/v1beta/models',  'gemini-2.0-flash',     0, '#4285f4', 2),
+ ('gemini',     'Gemini (Google)',   'GEMINI',     'https://generativelanguage.googleapis.com/v1beta/models',  'gemini-3.8-flash',     0, '#4285f4', 2),
  ('deepseek',   'DeepSeek',          'OPENAI',     'https://api.deepseek.com/chat/completions',                'deepseek-chat',        0, '#4d6bfe', 3),
  ('perplexity', 'Perplexity',        'PERPLEXITY', 'https://api.perplexity.ai/chat/completions',               'sonar',                1, '#20808d', 4),
  ('anthropic',  'Claude (Anthropic)','ANTHROPIC',  'https://api.anthropic.com/v1/messages',                    'claude-sonnet-4-5',    0, '#d97757', 5),
