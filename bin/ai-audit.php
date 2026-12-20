@@ -10,6 +10,7 @@ declare(strict_types=1);
  *   php bin/ai-audit.php --engines=deepseek,gemini
  *   php bin/ai-audit.php --dry-run           what it would ask, and what it would cost
  *   php bin/ai-audit.php --reclassify        redecide "ours" on stored audits, ask nothing
+ *   php bin/ai-audit.php --reparse           re-read stored answers against today's register
  *
  * WHY THIS EXISTS
  * ---------------
@@ -59,6 +60,25 @@ if (!Db::one("SELECT COUNT(*) FROM information_schema.tables
 // Before the engine check, deliberately: reattributing answers we
 // already hold does not need a working key, and after a key expires is
 // exactly when somebody may want to fix the brand register.
+// --reparse: re-read stored answers against today's register. Also
+// before the engine check, and for a stronger reason than --reclassify:
+// this exists precisely for the case where a key has run out and
+// somebody wants yesterday's answers re-scored after fixing a brand
+// name. It asks no engine anything.
+if (isset($opt['reparse'])) {
+    $unit = isset($opt['unit']) ? (int)$opt['unit'] : null;
+    $r = AiRecall::reparse($unit);
+    $say(sprintf('re-read %d answer(s) across %d audit(s); %d new brand mention(s)',
+        $r['answers'], $r['audits'], $r['brands_added']));
+    foreach (Db::rows("SELECT id, sbu_id, label, visibility FROM sl_ai_audit
+                        WHERE state='MEASURED' ORDER BY sbu_id, id") as $a) {
+        $say(sprintf('  unit %s  audit %d  visibility %s  %s',
+            $a['sbu_id'] ?? '-', (int)$a['id'],
+            $a['visibility'] === null ? 'n/a' : $a['visibility'] . '%', $a['label']));
+    }
+    exit(0);
+}
+
 if (isset($opt['reclassify'])) {
     $r = AiRecall::reclassify();
     $say(sprintf('reclassified %d brand mention(s) across %d answer(s) and %d audit(s)',

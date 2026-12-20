@@ -322,6 +322,18 @@ final class AiRecall
         'sheet', 'ispat', 'international', 'bangladeshi', 'local', 'national',
     ];
 
+    /**
+     * Latin spellings of the same Bengali name.
+     *
+     * Keyed register spelling => spelling the engines also use. Only
+     * variants observed in stored answers belong here; a guessed one
+     * buys no measurement and risks matching an unrelated company.
+     */
+    private const SPELLING_VARIANTS = [
+        'Anwar' => 'Anowar',   // আনোয়ার -- 5 answers, 4 of them never say "Anwar"
+        'Akij'  => 'Akiz',     // আকিজ
+    ];
+
     public static function aliasesFor(string $name, string $company = ''): array
     {
         $out = [];
@@ -360,6 +372,30 @@ final class AiRecall
                 $add(preg_replace(
                     '/\s+(group of companies|group|limited|ltd\.?|plc|industries|mills|'
                   . 'factory|company|co\.?|bangladesh|bd)\b.*$/iu', '', $raw));
+            }
+        }
+
+        // Romanisation variants of Bengali names.
+        //
+        // A Bengali name has no single correct spelling in Latin script,
+        // and the engines use whichever one their training data favoured.
+        // DeepSeek answered "Anowar Cement Sheet (Anowar Group)" --
+        // unambiguously us, recommended by name -- and the register says
+        // "Anwar", so the match failed and the answer was recorded as
+        // naming nobody of ours. Four answers in the corpus name us only
+        // as "Anowar"; without this they are counted as absences, which
+        // understates our own visibility and nobody else's.
+        //
+        // Pairs are listed in both directions and applied to the aliases
+        // already derived, so "Anwar Cement Sheet" also yields "Anowar
+        // Cement Sheet". Only spellings actually observed in the answers
+        // are here: a speculative variant is a false-positive risk for
+        // no measured gain.
+        foreach ($out as $alias) {
+            foreach (self::SPELLING_VARIANTS as $from => $to) {
+                if (stripos($alias, $from) !== false) {
+                    $add(preg_replace('/' . preg_quote($from, '/') . '/i', $to, $alias));
+                }
             }
         }
 
@@ -793,6 +829,72 @@ final class AiRecall
         }
 
         return $touched;
+    }
+
+    /**
+     * Re-read answers already collected, against today's register.
+     *
+     * What a brand is called, and which brands exist at all, are both
+     * register facts -- and they change. Adding a competitor the engines
+     * kept naming, or a spelling they kept using, used to improve only
+     * the NEXT audit, leaving every stored answer scored against a
+     * register that no longer exists. Visibility then moved for two
+     * different reasons at once and the trend could not be read.
+     *
+     * Re-reading costs nothing: the answers are on file and no engine is
+     * asked anything. parse() writes through INSERT IGNORE on a unique
+     * (answer_id, brand_id), so a second pass adds what the register can
+     * now see and never doubles what it already saw.
+     *
+     * It cannot RETRACT a match. A brand deleted from the register
+     * keeps its stored mentions, because deleting measurement evidence
+     * to make a chart agree with a decision taken later is the one thing
+     * this portal must never do.
+     *
+     * @return array{answers:int, brands_added:int, audits:int}
+     */
+    public static function reparse(?int $sbuId = null): array
+    {
+        $sql = "SELECT id, sbu_id FROM sl_ai_audit WHERE state = 'MEASURED'";
+        $args = [];
+        if ($sbuId !== null) { $sql .= ' AND sbu_id = ?'; $args[] = $sbuId; }
+
+        $out = ['answers' => 0, 'brands_added' => 0, 'audits' => 0];
+        $domains = self::domainIndex();
+
+        foreach (Db::rows($sql . ' ORDER BY id', $args) as $a) {
+            $auditId = (int)$a['id'];
+            // The index is rebuilt per audit because competitors are
+            // scoped by unit: Cement Sheet's rivals are not Polymer's.
+            $brands  = self::brandIndex($a['sbu_id'] === null ? null : (int)$a['sbu_id']);
+            $before  = (int)Db::one("SELECT COUNT(*) FROM sl_ai_brand_mention WHERE audit_id = ?",
+                [$auditId], 0);
+
+            foreach (Db::rows("SELECT id, body FROM sl_ai_answer
+                                WHERE audit_id = ? AND ok = 1 AND body IS NOT NULL", [$auditId]) as $ans) {
+                try {
+                    $found = self::parse((int)$ans['id'], $auditId, (string)$ans['body'],
+                        $brands, $domains);
+                    Db::run("UPDATE sl_ai_answer SET named_any = ?, named_ours = ? WHERE id = ?",
+                        [$found['any'] ? 1 : 0, $found['ours'] ? 1 : 0, (int)$ans['id']]);
+                    $out['answers']++;
+                } catch (Throwable $e) {
+                    // One unreadable answer must not stop the sweep, for
+                    // the same reason it must not stop an audit.
+                    error_log('AiRecall::reparse answer ' . (int)$ans['id'] . ': ' . $e->getMessage());
+                }
+            }
+
+            $after = (int)Db::one("SELECT COUNT(*) FROM sl_ai_brand_mention WHERE audit_id = ?",
+                [$auditId], 0);
+            $out['brands_added'] += max(0, $after - $before);
+            $out['audits']++;
+        }
+
+        // named_ours has just been rewritten from a unit-blind parse, so
+        // ownership has to be re-decided after it, never before.
+        self::reclassify();
+        return $out;
     }
 
     /** Brands named in one answer. */
