@@ -155,13 +155,40 @@ final class AiRecall
                          WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
             $args = [$sbuId, $sbuId];
         }
+        $rows = Db::rows($sql, $args);
+
+        // Count how many brands each alias could mean.
+        //
+        // Anwar Xcel, Lion Cement and Shaktiman Cement all carry the
+        // parent company "Anwar Cement Limited", so all three were
+        // claiming the alias "Anwar Cement" -- and one mention of
+        // Anwar Cement was being recorded as four different brands.
+        // An alias that points at more than one brand identifies none
+        // of them, so it is dropped from all of them.
+        $claims = [];
+        $aliasMap = [];
+        foreach ($rows as $b) {
+            $aliasMap[(int)$b['id']] = self::aliasesFor((string)$b['name'], (string)$b['company']);
+            foreach ($aliasMap[(int)$b['id']] as $a) {
+                $claims[mb_strtolower($a)][(int)$b['id']] = true;
+            }
+        }
+
         $out = [];
-        foreach (Db::rows($sql, $args) as $b) {
-            $aliases = self::aliasesFor((string)$b['name'], (string)$b['company']);
+        foreach ($rows as $b) {
+            $id = (int)$b['id'];
+            $kept = [];
+            foreach ($aliasMap[$id] as $a) {
+                $lk = mb_strtolower($a);
+                // Ambiguous unless it is this brand's own name.
+                if (count($claims[$lk]) > 1 && $lk !== mb_strtolower((string)$b['name'])) continue;
+                $kept[] = $a;
+            }
+            if (!$kept) $kept = [(string)$b['name']];
             $out[] = [
-                'id' => (int)$b['id'], 'name' => (string)$b['name'],
+                'id' => $id, 'name' => (string)$b['name'],
                 'is_ours' => $b['kind'] === 'OWN',
-                'aliases' => $aliases,
+                'aliases' => $kept,
             ];
         }
         return $out;
@@ -183,29 +210,53 @@ final class AiRecall
      * still word-boundary matched, so widening recall here does not
      * loosen the precision rules.
      */
+    /** Alias candidates that identify a country, not a company. */
+    private const ALIAS_STOP = [
+        'bangladesh', 'bd', 'dhaka', 'chattogram', 'chittagong', 'sylhet', 'khulna',
+        'rajshahi', 'barishal', 'rangpur', 'mymensingh', 'group', 'limited', 'ltd',
+        'plc', 'industries', 'company', 'cement', 'steel', 'polymer', 'pipes', 'pipe',
+        'sheet', 'ispat', 'international', 'bangladeshi', 'local', 'national',
+    ];
+
     public static function aliasesFor(string $name, string $company = ''): array
     {
         $out = [];
         $add = static function (?string $s) use (&$out): void {
             $s = trim((string)$s, " \t\n\r\0\x0B.,-–—");
-            if ($s !== '' && mb_strlen($s) >= 2) $out[] = $s;
+            if ($s === '' || mb_strlen($s) < 2) return;
+            // A country or an industry word identifies nothing.
+            //
+            // "Siam City Cement (Bangladesh)" was yielding the alias
+            // "Bangladesh", which then matched INSEE into every answer
+            // that mentioned the country -- i.e. all of them.
+            if (in_array(mb_strtolower($s), self::ALIAS_STOP, true)) return;
+            $out[] = $s;
         };
 
-        foreach ([$name, $company] as $raw) {
+        foreach ([$name, $company] as $i => $raw) {
             if (trim($raw) === '') continue;
+            $isCompany = $i === 1;
             $add($raw);
 
-            // "National Polymer (NPOLY)" -> "National Polymer", "NPOLY"
             if (preg_match('/^(.*?)\s*[\(\[]([^)\]]+)[\)\]]\s*$/u', $raw, $m)) {
                 $add($m[1]);
-                $add($m[2]);
+                // Only take what is inside the bracket when it reads
+                // like a trading code -- "NPOLY", "AGL" -- never when
+                // it is a word. The bracket in "Siam City Cement
+                // (Bangladesh)" is a disambiguator, not a second name.
+                $inner = trim($m[2]);
+                if (preg_match('/^[A-Z0-9][A-Z0-9.\-]{1,9}$/', $inner)) $add($inner);
             }
 
-            // "BSRM Group of Companies" -> "BSRM"
-            $trimmed = preg_replace(
-                '/\s+(group of companies|group|limited|ltd\.?|plc|industries|mills|'
-              . 'factory|company|co\.?|bangladesh|bd)\b.*$/iu', '', $raw);
-            $add($trimmed);
+            // "BSRM Group of Companies" -> "BSRM". Only on the brand's
+            // own name: stripping a suffix off a shared parent company
+            // ("Anwar Cement Limited") manufactures a short alias that
+            // then collides with a real sibling brand.
+            if (!$isCompany) {
+                $add(preg_replace(
+                    '/\s+(group of companies|group|limited|ltd\.?|plc|industries|mills|'
+                  . 'factory|company|co\.?|bangladesh|bd)\b.*$/iu', '', $raw));
+            }
         }
 
         // Longest first, so "Anwar Cement Sheet" is tried before
@@ -235,17 +286,52 @@ final class AiRecall
         $lower = mb_strtolower($body);
         $any = false; $ours = false; $nb = 0;
 
+        // INSERT IGNORE, paired with the unique key on
+        // (answer_id, brand_id): a repeat parse then corrects rather
+        // than doubling. Counting the same brand twice for one answer
+        // inflates visibility invisibly, because every individual row
+        // still looks right.
         $insB = Db::pdo()->prepare(
-            "INSERT INTO sl_ai_brand_mention
+            "INSERT IGNORE INTO sl_ai_brand_mention
                (answer_id, audit_id, brand_id, brand_name, is_ours, stance, rank_pos, snippet)
              VALUES (?,?,?,?,?,?,?,?)");
 
-        foreach ($brands as $b) {
-            $pos = null;
+        // LONGEST NAME FIRST, AND MASK WHAT IS MATCHED.
+        //
+        // "Anwar Cement" sits inside "Anwar Cement Sheet", and word
+        // boundaries do not help: the character after "Cement" is a
+        // space, which is a perfectly good boundary. So one mention of
+        // the sheet brand was also recorded as a mention of the cement
+        // brand, inflating both.
+        //
+        // Matching the longest alias first and blanking the span it
+        // consumed means a shorter name can only match text no longer
+        // name has already claimed. Order is by alias length across
+        // ALL brands, not within each brand, because the collision is
+        // between brands.
+        $candidates = [];
+        foreach ($brands as $bi => $b) {
             foreach ($b['aliases'] as $alias) {
-                $p = self::findBrand($lower, $alias);
-                if ($p !== null && ($pos === null || $p < $pos)) $pos = $p;
+                $candidates[] = ['bi' => $bi, 'alias' => $alias, 'len' => mb_strlen($alias)];
             }
+        }
+        usort($candidates, static fn($x, $y) => $y['len'] <=> $x['len']);
+
+        $masked = $lower;
+        $firstPos = [];
+        foreach ($candidates as $c) {
+            $p = self::findBrand($masked, $c['alias']);
+            if ($p === null) continue;
+            $bi = $c['bi'];
+            if (!isset($firstPos[$bi]) || $p < $firstPos[$bi]) $firstPos[$bi] = $p;
+            // Blank every occurrence of this alias so nothing shorter
+            // can match inside it. Same byte length, so offsets
+            // already taken stay valid.
+            $masked = self::blank($masked, $c['alias']);
+        }
+
+        foreach ($brands as $bi => $b) {
+            $pos = $firstPos[$bi] ?? null;
             if ($pos === null) continue;
 
             $snippet = self::around($body, $pos, 260);
@@ -305,6 +391,24 @@ final class AiRecall
     }
 
     /**
+     * Replace every occurrence of an alias with the same number of
+     * spaces, so byte offsets recorded before the blanking stay valid.
+     *
+     * This is what stops a shorter brand name matching inside a longer
+     * one that has already claimed the text.
+     */
+    private static function blank(string $haystack, string $alias): string
+    {
+        $edge = '[\p{L}\p{N}\-\x{2010}-\x{2015}]';
+        $pat  = '/(?<!' . $edge . ')' . preg_quote(mb_strtolower(trim($alias)), '/') . '(?!' . $edge . ')/u';
+        $done = preg_replace_callback(
+            $pat,
+            static fn(array $m): string => str_repeat(' ', strlen($m[0])),
+            $haystack);
+        return $done === null ? $haystack : $done;
+    }
+
+    /**
      * Text around a byte offset, for the snippet and the stance read.
      *
      * mb_strcut, not substr.
@@ -361,7 +465,7 @@ final class AiRecall
         if (!preg_match_all('~https?://[^\s<>\)\]"\']+~u', $body, $m)) return 0;
 
         $ins = Db::pdo()->prepare(
-            "INSERT INTO sl_ai_citation (answer_id, audit_id, url, domain, owner, brand_id)
+            "INSERT IGNORE INTO sl_ai_citation (answer_id, audit_id, url, domain, owner, brand_id)
              VALUES (?,?,?,?,?,?)");
         $seen = [];
         $n = 0;

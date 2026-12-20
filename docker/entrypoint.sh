@@ -191,6 +191,14 @@ else
   say "AI Recall schema already present, skipping 005/006"
 fi
 
+HAS_INT=$(mysql_do -N -B "$DB_NAME" -e   "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='${DB_NAME}' AND index_name='uq_answer_brand'" 2>/dev/null || echo 0)
+if [ "$HAS_INT" = "0" ]; then
+  say "applying 007_integrity.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/007_integrity.sql || say "007 partially applied"
+else
+  say "integrity constraints already present, skipping 007"
+fi
+
 # ---------- demo data ----------
 MENTIONS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_mention" 2>/dev/null || echo 0)
 if [ "$SEED_DEMO" = "true" ] && [ "$MENTIONS" = "0" ]; then

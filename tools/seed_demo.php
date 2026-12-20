@@ -402,6 +402,16 @@ foreach (Db::rows(
     $chByBrand[(int)$c['brand_id']][] = $c;
 }
 
+// MEASURED REACH FOLLOWS THE CHANNEL, NOT THE BRAND.
+//
+// An earlier version wrote a measured `reach` whenever the BRAND was
+// ours — so Anwar's own YouTube channel, which we read through a
+// public feed and hold no token for, carried 19 rows claiming a
+// figure the platform never gave us. That is the exact fabrication
+// this portal exists not to commit, and bin/verify.php now fails on
+// it. Only a channel with access = OWNED can carry a measured reach.
+$measurable = static fn(array $ch): bool => ($ch['access'] ?? '') === 'OWNED';
+
 $insC = $pdo->prepare(
     "INSERT INTO sl_content (channel_id, platform, ext_id, published_at, kind, title, body, permalink, thumb_url, duration_s, lang)
      VALUES (?,?,?,?,?,?,?,'','',?,?)
@@ -442,9 +452,12 @@ foreach ($chByBrand as $bid => $chans) {
         $shrs  = max(0, $eng - $likes - $cmts);
         $vv    = $isVid ? (int)round($reach * ($rnd(80, 180) / 1000)) : null;
 
-        $insCM->execute([$cid, date('Y-m-d'), $vv, $own ? $reach : null,
+        $isMeasured = $measurable($ch);
+        $insCM->execute([$cid, date('Y-m-d'), $vv,
+                         $isMeasured ? $reach : null,
                          $likes, $cmts, $shrs, $vv, $eng,
-                         $own ? null : $reach, $own ? 'OWN_INSIGHTS' : 'API']);
+                         $isMeasured ? null : $reach,
+                         $isMeasured ? 'OWN_INSIGHTS' : 'API']);
         $posts++;
     }
 }

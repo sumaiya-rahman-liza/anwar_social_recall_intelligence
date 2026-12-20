@@ -220,7 +220,16 @@ final class AiEngine
 
         for ($i = 0; $i < max(1, $tries); $i++) {
             $last = self::postOnce($url, $body, $headers);
-            if (!in_array($last['status'], [429, 500, 502, 503, 504], true)) break;
+
+            // status 0 means the request never completed: a DNS blip,
+            // a reset, or the intermittent "self-signed certificate in
+            // certificate chain" this host throws on a cold connection
+            // to an endpoint it has not spoken to recently. Retrying
+            // clears it every time; not retrying marked a working key
+            // as broken and disabled the engine.
+            $retryable = $last['status'] === 0
+                      || in_array($last['status'], [408, 429, 500, 502, 503, 504], true);
+            if (!$retryable) break;
             if ($i < $tries - 1) { sleep($wait); $wait *= 2; }
         }
         return $last;
