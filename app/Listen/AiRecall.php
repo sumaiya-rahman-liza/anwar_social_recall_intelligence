@@ -78,9 +78,31 @@ final class AiRecall
         $domains = self::domainIndex();
         $n = 0;
 
+        // An engine whose daily quota is spent stays spent.
+        //
+        // A free-tier Gemini key that has run out answers 429 to
+        // everything until midnight Pacific, and AiEngine::post() retries
+        // a 429 three times with backoff -- so each remaining question
+        // cost three futile calls and wrote one more failed answer row.
+        // Thirteen questions of that is twenty minutes of an audit
+        // spent learning the same fact once per question.
+        //
+        // Drop the engine for the rest of the run and record it once.
+        // Rate limits are per engine, so the others carry on; this is
+        // what keeps a spent Gemini key from stalling DeepSeek's audit.
+        $spent = [];
+
         foreach ($questions as $q) {
             foreach ($engines as $e) {
+                if (isset($spent[(string)$e['code']])) continue;
+
                 $r = AiEngine::ask($e, (string)$q['text']);
+
+                if (!$r['ok'] && self::isQuotaError($r['error'])) {
+                    $spent[(string)$e['code']] = true;
+                    $out['errors'][] = $e['name'] . ' was dropped for the rest of this audit: '
+                                     . $r['error'];
+                }
 
                 Db::run("INSERT INTO sl_ai_answer
                            (audit_id, question_id, engine, body, ok, error, latency_ms, tokens_in, tokens_out)
@@ -128,6 +150,28 @@ final class AiRecall
         $out['ok'] = $n > 0;
         $out['answers'] = $n;
         return $out;
+    }
+
+    /**
+     * Is this failure a spent quota rather than a passing blip?
+     *
+     * Matched on the message because the status code cannot tell the
+     * two apart: 429 is both "you are going too fast, wait a second"
+     * and "your daily allowance is gone, come back tomorrow". The first
+     * is worth retrying and the second is not, and only the body says
+     * which. Deliberately conservative -- a mis-classified transient
+     * error loses one engine from one audit, where failing to classify
+     * a real exhaustion loses the whole run's wall-clock.
+     */
+    private static function isQuotaError(string $error): bool
+    {
+        $e = mb_strtolower($error);
+        foreach (['exceeded your current quota', 'quota exceeded', 'daily quota',
+                  'insufficient balance', 'insufficient_quota', 'billing details',
+                  'resource_exhausted', 'rate limit exceeded'] as $needle) {
+            if (str_contains($e, $needle)) return true;
+        }
+        return false;
     }
 
     /* ============================================================
