@@ -103,7 +103,22 @@ final class AiEngine
                     json_encode([
                         'system_instruction' => ['parts' => [['text' => $system]]],
                         'contents' => [['role' => 'user', 'parts' => [['text' => $question]]]],
-                        'generationConfig' => ['temperature' => 0.3, 'maxOutputTokens' => 1200],
+                        'generationConfig' => [
+                            'temperature' => 0.3,
+                            'maxOutputTokens' => 1200,
+                            // Thinking off.
+                            //
+                            // The -latest Gemini models reason before
+                            // answering by default, which pushed a
+                            // simple "name three cement brands" past a
+                            // 90-second timeout. We are measuring what
+                            // the engine tells an ordinary buyer, and
+                            // an ordinary buyer gets the fast path --
+                            // so extended thinking is both slower and
+                            // less representative of what we want to
+                            // know.
+                            'thinkingConfig' => ['thinkingBudget' => 0],
+                        ],
                     ], JSON_UNESCAPED_UNICODE),
                     ['Content-Type: application/json'],
                     rtrim($url, '/') . '/' . $model . ':generateContent?key=' . rawurlencode($key),
@@ -172,8 +187,29 @@ final class AiEngine
         }
     }
 
-    /** POST, because Http is built for GET. */
-    private static function post(string $url, string $body, array $headers): array
+    /**
+     * POST, because Http is built for GET.
+     *
+     * Retried on 429 and 503. "This model is currently experiencing
+     * high demand" is a routine answer from the free Gemini tier, and
+     * an audit that drops a question because of a momentary spike
+     * produces a visibility figure that is wrong in a way nobody can
+     * see.
+     */
+    private static function post(string $url, string $body, array $headers, int $tries = 3): array
+    {
+        $wait = 2;
+        $last = ['status' => 0, 'body' => '', 'json' => null, 'error' => 'not attempted'];
+
+        for ($i = 0; $i < max(1, $tries); $i++) {
+            $last = self::postOnce($url, $body, $headers);
+            if (!in_array($last['status'], [429, 500, 502, 503, 504], true)) break;
+            if ($i < $tries - 1) { sleep($wait); $wait *= 2; }
+        }
+        return $last;
+    }
+
+    private static function postOnce(string $url, string $body, array $headers): array
     {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -186,6 +222,16 @@ final class AiEngine
             CURLOPT_USERAGENT      => Http::UA,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
+            // HTTP/1.1, deliberately.
+            //
+            // Inside a Docker container on Windows, an HTTP/2 POST to
+            // generativelanguage.googleapis.com hangs until the
+            // timeout and returns nothing -- while the identical
+            // request over HTTP/1.1 answers in under a second. The
+            // same container reaches YouTube and Google News over
+            // HTTP/2 without trouble, so this is specific and not
+            // worth chasing further: nothing here needs multiplexing.
+            CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
         ]);
         if ($ca = Env::get('HTTP_CA_BUNDLE', '')) curl_setopt($ch, CURLOPT_CAINFO, $ca);
 

@@ -95,9 +95,21 @@ final class AiRecall
                     continue;
                 }
 
-                $found = self::parse($answerId, $auditId, $r['body'], $brands, $domains);
-                Db::run("UPDATE sl_ai_answer SET named_any = ?, named_ours = ? WHERE id = ?",
-                    [$found['any'] ? 1 : 0, $found['ours'] ? 1 : 0, $answerId]);
+                // One unparseable answer must not take the run with
+                // it. An audit that dies two questions in leaves a
+                // RUNNING row and no explanation, and the operator has
+                // no way to tell a crash from a slow API.
+                try {
+                    $found = self::parse($answerId, $auditId, $r['body'], $brands, $domains);
+                    Db::run("UPDATE sl_ai_answer SET named_any = ?, named_ours = ? WHERE id = ?",
+                        [$found['any'] ? 1 : 0, $found['ours'] ? 1 : 0, $answerId]);
+                } catch (Throwable $pe) {
+                    error_log('AiRecall::parse answer ' . $answerId . ': ' . $pe->getMessage());
+                    Db::run("UPDATE sl_ai_answer SET error = ? WHERE id = ?",
+                        ['Collected, but could not be parsed: ' . mb_substr($pe->getMessage(), 0, 300),
+                         $answerId]);
+                    $out['errors'][] = 'Answer ' . $answerId . ' could not be parsed.';
+                }
                 $n++;
             }
         }
@@ -125,24 +137,81 @@ final class AiRecall
     /** Brands to look for, with their aliases. */
     public static function brandIndex(?int $sbuId = null): array
     {
+        // Our own brands are ALWAYS in the index, whichever unit is
+        // being audited; only competitors are scoped.
+        //
+        // Asked "best roofing sheet for a poultry farm", the engine
+        // answered with colour-coated GI and named Anwar Galvanizing —
+        // ours, but filed under Polymer, so a Cement Sheet audit
+        // scoped it out and recorded "nobody named". A mention of any
+        // Anwar brand is a win for the group and must be counted,
+        // whichever unit happened to ask the question. Competitors
+        // stay scoped, because Morium's visibility tells Ispat nothing.
         $sql = "SELECT b.id, b.name, b.company, b.kind FROM sl_brand b WHERE b.status='ACTIVE'";
         $args = [];
         if ($sbuId !== null) {
-            $sql .= " AND (b.sbu_id = ? OR EXISTS (
+            $sql .= " AND (b.kind = 'OWN' OR b.sbu_id = ? OR EXISTS (
                         SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
                          WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
             $args = [$sbuId, $sbuId];
         }
         $out = [];
         foreach (Db::rows($sql, $args) as $b) {
-            $aliases = [(string)$b['name']];
-            if (trim((string)$b['company']) !== '') $aliases[] = (string)$b['company'];
+            $aliases = self::aliasesFor((string)$b['name'], (string)$b['company']);
             $out[] = [
                 'id' => (int)$b['id'], 'name' => (string)$b['name'],
                 'is_ours' => $b['kind'] === 'OWN',
-                'aliases' => array_values(array_unique(array_filter($aliases))),
+                'aliases' => $aliases,
             ];
         }
+        return $out;
+    }
+
+    /**
+     * Every way an engine might write a brand's name.
+     *
+     * The register stores names the way the sales team writes them,
+     * which is not how an AI writes them. "National Polymer (NPOLY)"
+     * never matched, because the parenthetical is part of the stored
+     * string and no engine ever writes it — so the first brand named
+     * in an answer about pipes was silently missed and the market
+     * leaderboard was wrong.
+     *
+     * So each brand gets: the full string, the part before any
+     * bracket, whatever was inside the bracket, the legal entity, and
+     * the entity with its corporate suffix removed. All of them are
+     * still word-boundary matched, so widening recall here does not
+     * loosen the precision rules.
+     */
+    public static function aliasesFor(string $name, string $company = ''): array
+    {
+        $out = [];
+        $add = static function (?string $s) use (&$out): void {
+            $s = trim((string)$s, " \t\n\r\0\x0B.,-–—");
+            if ($s !== '' && mb_strlen($s) >= 2) $out[] = $s;
+        };
+
+        foreach ([$name, $company] as $raw) {
+            if (trim($raw) === '') continue;
+            $add($raw);
+
+            // "National Polymer (NPOLY)" -> "National Polymer", "NPOLY"
+            if (preg_match('/^(.*?)\s*[\(\[]([^)\]]+)[\)\]]\s*$/u', $raw, $m)) {
+                $add($m[1]);
+                $add($m[2]);
+            }
+
+            // "BSRM Group of Companies" -> "BSRM"
+            $trimmed = preg_replace(
+                '/\s+(group of companies|group|limited|ltd\.?|plc|industries|mills|'
+              . 'factory|company|co\.?|bangladesh|bd)\b.*$/iu', '', $raw);
+            $add($trimmed);
+        }
+
+        // Longest first, so "Anwar Cement Sheet" is tried before
+        // "Anwar Cement" and a sheet mention is not filed as cement.
+        $out = array_values(array_unique($out));
+        usort($out, static fn($a, $b) => mb_strlen($b) <=> mb_strlen($a));
         return $out;
     }
 
@@ -235,15 +304,31 @@ final class AiRecall
         return $byteOffset;
     }
 
-    /** Text around a byte offset, for the snippet and the stance read. */
+    /**
+     * Text around a byte offset, for the snippet and the stance read.
+     *
+     * mb_strcut, not substr.
+     *
+     * preg_match gives a BYTE offset, and a Bengali character is three
+     * bytes. Cutting with substr() lands mid-character, and the
+     * trailing fragment is invalid UTF-8 — which MySQL refuses with
+     * "Incorrect string value: '\xE0' for column 'snippet'", an
+     * uncaught PDOException, and a dead audit. Every Bangla question
+     * killed the run it was part of while the English ones sailed
+     * through, which is exactly the kind of bug that looks like a
+     * network problem for a day.
+     *
+     * mb_strcut takes byte offsets but never splits a character, which
+     * is precisely the tool for this. mb_scrub mops up anything the
+     * engine itself sent malformed.
+     */
     private static function around(string $s, int $byteOffset, int $width): string
     {
         $start = max(0, $byteOffset - (int)($width / 2));
-        $slice = substr($s, $start, $width);
-        // Trim to a valid UTF-8 boundary; a half character breaks the
-        // page it is printed on.
-        return (string)preg_replace('/^[\x80-\xBF]+|[\x80-\xBF]+$/', '',
-            mb_convert_encoding($slice, 'UTF-8', 'UTF-8'));
+        $slice = mb_strcut($s, $start, $width, 'UTF-8');
+        return function_exists('mb_scrub')
+            ? mb_scrub($slice, 'UTF-8')
+            : (string)mb_convert_encoding($slice, 'UTF-8', 'UTF-8');
     }
 
     /**

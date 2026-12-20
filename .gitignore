@@ -3,3 +3,4 @@ storage/logs/*.log
 storage/keys/
 storage/.sync.lock
 *.local.php
+.env.local
