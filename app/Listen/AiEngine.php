@@ -55,12 +55,41 @@ final class AiEngine
         // .env wins, so a key can be supplied without touching the UI.
         $env = Env::get('AI_KEY_' . strtoupper((string)$engine['code']), '');
         if ($env !== '') return $env;
+
         $sealed = $engine['key_enc'] ?? null;
         if (is_string($sealed) && $sealed !== '') {
             $k = Crypto::open($sealed);
             if ($k) return $k;
+
+            // The ciphertext is there and will not open, which means
+            // SL_KEY is not the key it was sealed with -- it was blank
+            // at the time and a redeploy regenerated the fallback in
+            // storage/keys/, exactly as the README warns.
+            //
+            // Say so. Silently returning null left `status` ACTIVE with
+            // a key apparently on file, so Setup and every AI screen
+            // announced "3 engines ready" while all 132 calls of an
+            // audit failed with "No API key saved" -- which reads as a
+            // missing key, sending somebody to find a key that is
+            // already there. The row is the evidence that it cannot be
+            // opened, so it is the row that has to carry the reason.
+            self::markBroken((string)$engine['code'],
+                'The saved key cannot be decrypted: SL_KEY has changed since it was '
+              . 'saved. Re-enter the key below, and set SL_KEY in the environment so '
+              . 'a redeploy cannot orphan it again.');
         }
         return null;
+    }
+
+    /** Record why an engine is unusable, without losing the ciphertext. */
+    private static function markBroken(string $code, string $why): void
+    {
+        try {
+            Db::run("UPDATE sl_ai_engine SET status = 'INACTIVE', last_error = ?
+                      WHERE code = ? AND last_error <> ?", [$why, $code, $why]);
+        } catch (Throwable $e) {
+            error_log('AiEngine::markBroken ' . $code . ': ' . $e->getMessage());
+        }
     }
 
     public static function saveKey(string $code, string $key): void

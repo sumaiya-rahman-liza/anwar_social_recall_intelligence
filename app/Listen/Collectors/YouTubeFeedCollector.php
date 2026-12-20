@@ -427,6 +427,27 @@ final class YouTubeFeedCollector extends Collector
     }
 
     /**
+     * How long to wait between channels, in microseconds.
+     *
+     * The feed costs no quota, which is not the same as being free to
+     * hammer. There is no published rate limit to respect, so the only
+     * signal is the punishment: 24 channels read back-to-back earns a
+     * blanket 503 on the endpoint for that IP, lasting hours, and it
+     * does not discriminate by user agent or Accept header -- every
+     * subsequent read fails until the cooldown lapses.
+     *
+     * That is how 16 of 24 linked channels came to have never been read
+     * successfully: the first few got through, the sweep tripped the
+     * limit, and Http::get's 1s/2s backoff is far too short to climb out
+     * of it -- it just spends the remaining tries inside the penalty.
+     *
+     * A second and a half per channel makes a full sweep take about 40
+     * seconds. Nothing calls this on page load, so that cost is paid by
+     * a cron job nobody is waiting for.
+     */
+    private const PACE_US = 1_500_000;
+
+    /**
      * Read every resolved YouTube channel.
      *
      * @return array{channels:int, videos:int, errors:string[]}
@@ -447,11 +468,38 @@ final class YouTubeFeedCollector extends Collector
         }
         $sql .= " ORDER BY FIELD(b.kind,'OWN','COMPETITOR'), b.name";
 
-        foreach (Db::rows($sql, $args) as $ch) {
+        $rows = Db::rows($sql, $args);
+        $throttled = 0;
+
+        foreach ($rows as $i => $ch) {
+            if ($i > 0) usleep(self::PACE_US);
+
             $r = $this->collect($ch, $days);
             $out['channels']++;
             $out['videos'] += (int)$r['items'];
             if (!$r['ok']) $out['errors'][] = $ch['brand_name'] . ': ' . $r['error'];
+
+            // Once the endpoint starts refusing, every remaining channel
+            // will be refused too, and carrying on only lengthens the
+            // cooldown we are already serving. Stop, and say so, rather
+            // than writing one failure per brand into sl_sync_log and
+            // leaving the Channels screen implying 23 dead channels.
+            if (!$r['ok'] && str_contains((string)$r['error'], '503')) {
+                if (++$throttled >= 3) {
+                    $left = count($rows) - $i - 1;
+                    $out['throttled'] = true;
+                    if ($left > 0) {
+                        $out['errors'][] = sprintf(
+                            'Stopped after 3 consecutive 503s with %d channel(s) unread. YouTube has '
+                            . 'rate-limited this IP on the feed endpoint; it clears on its own in a few '
+                            . 'hours. Re-run then, or set a YOUTUBE_API_KEY to read channels through the '
+                            . 'Data API instead, which is quota-metered rather than throttled.', $left);
+                    }
+                    break;
+                }
+            } else {
+                $throttled = 0;
+            }
         }
         return $out;
     }

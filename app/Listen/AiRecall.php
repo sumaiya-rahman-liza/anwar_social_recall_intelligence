@@ -505,10 +505,26 @@ final class AiRecall
         return Db::rows($sql . ' ORDER BY started_at DESC LIMIT ' . max(1, $limit), $args);
     }
 
+    /**
+     * The newest audit with something in it.
+     *
+     * MEASURED only, deliberately. A RUNNING row exists from the moment
+     * an audit starts and a FAILED one outlives every failure, and both
+     * are "latest" by started_at -- so one bad run (a dead key, a
+     * rate-limited engine) made every AI screen read "Nothing measured
+     * yet" and threw away a perfectly good audit from the day before.
+     * An audit in flight should not blank the last one that worked.
+     *
+     * `audits()` is unfiltered on purpose: the Audits screen is where
+     * failures must be visible, and hiding them there would leave no
+     * way to see that a scheduled run has been dying all week.
+     */
     public static function latestAudit(?int $sbuId = null): ?array
     {
-        $a = self::audits($sbuId, 1);
-        return $a[0] ?? null;
+        $sql = "SELECT * FROM sl_ai_audit WHERE state = 'MEASURED' AND answers_n > 0";
+        $args = [];
+        if ($sbuId !== null) { $sql .= ' AND (sbu_id IS NULL OR sbu_id = ?)'; $args[] = $sbuId; }
+        return Db::row($sql . ' ORDER BY started_at DESC LIMIT 1', $args);
     }
 
     /** The competitor table: visibility, share of voice, position, stance. */
