@@ -132,6 +132,127 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
   </p>
 <?php card_close(); ?>
 
+<div class="grid g2">
+
+  <?php card_open('Competitor sentiment comparison', 'hover a bar for the detail'); ?>
+    <?php
+    /* Ranked by NEGATIVE share, lowest first: the brand the market
+       complains about least is the one to beat, and that is not the
+       same brand as the one with the most mentions. */
+    $sent = array_values(array_filter($sov, static fn($b) => (int)$b['mentions'] >= 3));
+    foreach ($sent as $i => $b) {
+        $m = max(1, (int)$b['mentions']);
+        $pos = (int)$b['pos'];
+        $neg = (int)Db::one("SELECT COUNT(*) FROM sl_mention m WHERE m.brand_id = ?
+                              AND m.said_at >= ? AND m.said_at < (? + INTERVAL 1 DAY)
+                              AND m.sentiment = 'NEG'",
+                            [(int)$b['id'], $f['from'], $f['to']], 0);
+        $sent[$i]['neg']     = $neg;
+        $sent[$i]['neu']     = max(0, $m - $pos - $neg);
+        $sent[$i]['neg_pct'] = round(100 * $neg / $m, 1);
+        $sent[$i]['pos_pct'] = round(100 * $pos / $m, 1);
+        $sent[$i]['neu_pct'] = round(100 * $sent[$i]['neu'] / $m, 1);
+    }
+    usort($sent, static fn($a, $b) => $a['neg_pct'] <=> $b['neg_pct']);
+
+    $best = $sent[0] ?? null;
+    $ourRow = null; $ourRank = 0;
+    foreach ($sent as $i => $b) if ($b['kind'] === 'OWN') { $ourRow = $b; $ourRank = $i + 1; break; }
+    ?>
+    <?php if ($ourRow && $best): ?>
+      <div class="strip">
+        <?php
+        miniStat('Your negative share', pct($ourRow['neg_pct']),
+            '<span class="chip chip--flat">rank ' . $ourRank . ' of ' . count($sent) . '</span>');
+        miniStat('Best in category', e((string)$best['name']),
+            '<span class="chip chip--up">' . pct($best['neg_pct']) . '</span>');
+        miniStat('Your gap to best',
+            ($ourRow['neg_pct'] - $best['neg_pct'] <= 0 ? 'you are best' :
+              '−' . number_format($ourRow['neg_pct'] - $best['neg_pct'], 1) . ' pts'),
+            $ourRow['neg_pct'] - $best['neg_pct'] <= 0 ? ''
+              : '<span class="chip chip--down">behind ' . e((string)$best['name']) . '</span>');
+        ?>
+      </div>
+    <?php endif; ?>
+
+    <ul class="hbars">
+      <?php foreach ($sent as $b):
+        $own = $b['kind'] === 'OWN'; ?>
+        <li class="hbars__row<?= $own ? ' is-own' : '' ?> hov" tabindex="0">
+          <span class="hbars__label"><?= e((string)$b['name']) ?></span>
+          <span class="hbars__track">
+            <span class="hbars__seg" style="width:<?= $b['pos_pct'] ?>%;background:<?= Chart::POS ?>"></span>
+            <span class="hbars__seg" style="width:<?= $b['neu_pct'] ?>%;background:<?= Chart::NEU ?>"></span>
+            <span class="hbars__seg" style="width:<?= $b['neg_pct'] ?>%;background:<?= Chart::NEG ?>"></span>
+          </span>
+          <span class="hbars__value"><?= pct($b['neg_pct']) ?></span>
+
+          <div class="hov__pop">
+            <p class="hov__t"><?= e((string)$b['name']) ?></p>
+            <div class="hov__r">
+              <?php foreach ([
+                  ['Positive', $b['pos'], $b['pos_pct'], $best['pos_pct'] ?? 0, Chart::POS, true],
+                  ['Neutral',  $b['neu'], $b['neu_pct'], $best['neu_pct'] ?? 0, Chart::NEU, null],
+                  ['Negative', $b['neg'], $b['neg_pct'], $best['neg_pct'] ?? 0, Chart::NEG, false],
+              ] as [$lbl, $n, $p, $vs, $col, $up]):
+                $d = round($p - $vs, 1); ?>
+                <i style="background:<?= $col ?>"></i>
+                <span><?= $lbl ?></span>
+                <b><?= pct($p, 0) ?></b>
+                <span><?= (int)$n ?> vs <?= pct($vs, 0) ?>
+                  <?= $up === null ? '' : pointsChip($d, (bool)$up) ?></span>
+              <?php endforeach; ?>
+            </div>
+            <p class="hov__hint">Compared with <?= e((string)($best['name'] ?? '—')) ?>,
+               the lowest negative share in this market.</p>
+          </div>
+        </li>
+      <?php endforeach; ?>
+      <?php if (!$sent): ?><li class="muted" style="font-size:12.5px">Not enough mentions to compare.</li><?php endif; ?>
+    </ul>
+    <?= Chart::legend([['name'=>'Positive','colour'=>Chart::POS],['name'=>'Neutral','colour'=>Chart::NEU],['name'=>'Negative','colour'=>Chart::NEG]]) ?>
+  <?php card_close(); ?>
+
+  <?php card_open('Topic sentiment split', 'where the complaints actually are'); ?>
+    <?php
+    $tops = Insights::byTaxonomy($f, 'TOPIC');
+    $tops = array_values(array_filter($tops, static fn($t) => (int)$t['mentions'] >= 3));
+    $worstRate = null; $biggestNeg = null;
+    foreach ($tops as $t) {
+        $m = max(1, (int)$t['mentions']);
+        $rate = 100 * (int)$t['neg'] / $m;
+        if ($worstRate === null || $rate > $worstRate['rate']) $worstRate = ['name' => $t['name'], 'rate' => $rate];
+        if ($biggestNeg === null || (int)$t['neg'] > $biggestNeg['n']) $biggestNeg = ['name' => $t['name'], 'n' => (int)$t['neg']];
+    }
+    usort($tops, static fn($a, $b) => (int)$b['neg'] <=> (int)$a['neg']);
+    ?>
+    <?php if ($worstRate && $biggestNeg): ?>
+      <div class="strip">
+        <?php
+        miniStat('Largest negative topic', e((string)$biggestNeg['name']),
+            '<span class="chip chip--down">' . (int)$biggestNeg['n'] . '</span>');
+        miniStat('Worst rate', e((string)$worstRate['name']),
+            '<span class="chip chip--down">' . pct(round($worstRate['rate'], 0), 0) . '</span>');
+        ?>
+      </div>
+    <?php endif; ?>
+    <?= Chart::stackedBars(array_map(static fn($t) => [
+        'label' => $t['name'],
+        'segments' => [
+            [(int)$t['pos'], Chart::POS, 'Positive'],
+            [(int)$t['neu'], Chart::NEU, 'Neutral'],
+            [(int)$t['neg'], Chart::NEG, 'Negative'],
+        ],
+        'note' => num($t['mentions']),
+    ], array_slice($tops, 0, 9)), ['percent' => true]) ?>
+    <?= Chart::legend([['name'=>'Positive','colour'=>Chart::POS],['name'=>'Neutral','colour'=>Chart::NEU],['name'=>'Negative','colour'=>Chart::NEG]]) ?>
+    <p class="muted" style="font-size:11.5px;margin-top:10px">
+      Ranked by negative <em>count</em>; the "worst rate" figure above names the topic with the
+      highest proportion, which is usually a smaller and more urgent one.
+    </p>
+  <?php card_close(); ?>
+</div>
+
 <?php card_open('Competitive standing', 'every brand, this period'); ?>
   <div class="tbl-wrap">
     <table class="tbl">

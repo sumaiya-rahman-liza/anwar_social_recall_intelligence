@@ -39,13 +39,30 @@ final class Auth
     public static function check(): bool    { return self::$user !== null; }
     public static function isAdmin(): bool  { return !empty(self::$user['is_super_admin']); }
 
-    /** The SBU ids this user may look at. Empty array = all four. */
+    /**
+     * The SBU ids this user may look at. Empty array = all four.
+     *
+     * One login, every unit. The business asked for a single sign-in
+     * from which all four units' reports are reachable by sliding, and
+     * this is where that is decided.
+     *
+     * Deliberate and worth stating: this portal is read-only
+     * competitive intelligence over brands the whole group competes
+     * with, not a place where a unit's commercial data could leak to
+     * another. Writes are still scoped — a unit user cannot retarget
+     * another unit's channel, which Channels enforces separately.
+     * Narrow it by returning the user's own sbu_id if that ever stops
+     * being true.
+     */
     public static function scope(): array
     {
-        if (self::$user === null) return [];
-        if (self::isAdmin() || !empty(self::$user['is_national'])) return [];
-        $s = (int)(self::$user['sbu_id'] ?? 0);
-        return $s > 0 ? [$s] : [];
+        return [];
+    }
+
+    /** The unit this person belongs to, used as their landing unit. */
+    public static function homeUnit(): int
+    {
+        return (int)(self::$user['sbu_id'] ?? 0);
     }
 
     public static function require(): void
@@ -71,13 +88,28 @@ final class Auth
     }
 
     /**
+     * Sign in with a staff ID and a password. Nothing else.
+     *
+     * The marketing app keys a login on (staff_id, sbu_id) and asks
+     * which unit you are before it will let you in. This portal does
+     * not: one person, one login, and the unit slider decides which
+     * unit's report is on screen afterwards. Asking twice — once at the
+     * door and again on every page — was the thing that made it feel
+     * like four products instead of one.
+     *
+     * A staff number can exist in more than one unit in aop_mkt, so the
+     * lookup takes every row for that id and accepts the first whose
+     * password matches. Head-office accounts sort first, because theirs
+     * is the row with the widest permissions and the one a person with
+     * two rows actually means.
+     *
      * @return array{ok:bool, error:string}
      */
-    public static function login(string $staffId, string $password, int $sbuId): array
+    public static function login(string $staffId, string $password, int $sbuId = 0): array
     {
         $staffId = trim($staffId);
-        if ($staffId === '' || $password === '' || $sbuId <= 0) {
-            return ['ok' => false, 'error' => 'Staff ID, unit and password are all needed.'];
+        if ($staffId === '' || $password === '') {
+            return ['ok' => false, 'error' => 'Staff ID and password are both needed.'];
         }
 
         if (self::throttled($staffId)) {
@@ -100,10 +132,14 @@ final class Auth
                    FROM users u
                    LEFT JOIN roles     r ON r.id = u.role_id
                    LEFT JOIN divisions d ON d.id = u.division_id
-                  WHERE u.staff_id = ? AND u.sbu_id = ?
-                  LIMIT 1");
-            $st->execute([$staffId, $sbuId]);
-            $u = $st->fetch();
+                  WHERE u.staff_id = ?
+                  ORDER BY u.is_super_admin DESC,
+                           FIELD(u.status,'ACTIVE') DESC,
+                           FIELD(u.approval_status,'APPROVED') DESC,
+                           u.sbu_id
+                  LIMIT 8");
+            $st->execute([$staffId]);
+            $rows = $st->fetchAll();
         } catch (Throwable $e) {
             error_log('Auth::login: ' . $e->getMessage());
             return ['ok' => false, 'error' => 'Could not reach the login records. Try again shortly.'];
@@ -112,13 +148,14 @@ final class Auth
         // One message for every failure, deliberately. "No such staff
         // ID" and "wrong password" told apart is a way to find out
         // which staff numbers exist.
-        $bad = ['ok' => false, 'error' => 'That staff ID, unit and password do not match.'];
+        $bad = ['ok' => false, 'error' => 'That staff ID and password do not match.'];
+
+        $u = null;
+        foreach ($rows as $row) {
+            if (password_verify($password, (string)$row['password_hash'])) { $u = $row; break; }
+        }
 
         if (!$u) { self::note($staffId, false); return $bad; }
-        if (!password_verify($password, (string)$u['password_hash'])) {
-            self::note($staffId, false);
-            return $bad;
-        }
         if (($u['status'] ?? '') !== 'ACTIVE') {
             self::note($staffId, false);
             return ['ok' => false, 'error' => 'That account is switched off in the marketing app.'];

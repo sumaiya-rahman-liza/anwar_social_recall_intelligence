@@ -142,7 +142,7 @@ function evidenceBar(array $f, int $verified, int $total): void
 const SL_NAV = [
     ''            => [['index.php', 'Overview', 'grid'], ['reports.php', 'Custom reports', 'doc'],
                       ['search.php', 'Quick search', 'search']],
-    'Monitor'     => [['mentions.php', 'Mentions', 'chat'], ['influencers.php', 'Influencers', 'star'],
+    'Monitor'     => [['posts.php', 'Content performance', 'grid2'], ['mentions.php', 'Mentions', 'chat'], ['influencers.php', 'Influencers', 'star'],
                       ['media.php', 'Media', 'news']],
     'Intelligence'=> [['brand-health.php', 'Brand health', 'shield'], ['community.php', 'Community', 'users'],
                       ['competitors.php', 'Competitors', 'target'], ['trends.php', 'Trends', 'trend'],
@@ -209,6 +209,7 @@ function sl_icon(string $k): string
         'pie'    => '<path d="M12 3a9 9 0 1 0 9 9h-9z"/>',
         'bolt'   => '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>',
         'bell'   => '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z"/><path d="M10 22h4"/>',
+        'grid2'  => '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
         'reply'  => '<path d="M9 7L4 12l5 5"/><path d="M4 12h9a7 7 0 0 1 7 7v1"/>',
         'brief'  => '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
         'link'   => '<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',

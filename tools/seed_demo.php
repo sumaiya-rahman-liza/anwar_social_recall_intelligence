@@ -58,6 +58,9 @@ $pdo = Db::pdo();
 if (isset($opt['clear'])) {
     $pdo->exec("DELETE FROM sl_reply_task  WHERE is_demo = 1");
     $pdo->exec("DELETE FROM sl_mention     WHERE is_demo = 1");
+    // Demo posts are identified by their ext_id prefix; sl_content has
+    // no is_demo column because real collected posts live there too.
+    $pdo->exec("DELETE FROM sl_content WHERE ext_id LIKE 'demo_post_%'");
     $pdo->exec("DELETE FROM sl_opportunity WHERE is_demo = 1");
     $pdo->exec("DELETE FROM sl_brief       WHERE is_demo = 1");
     $pdo->exec("DELETE FROM sl_report      WHERE is_demo = 1");
@@ -362,6 +365,91 @@ for ($d = 0; $d < $DAYS; $d++) {
     }
 }
 echo "  mentions: $n\n";
+
+/* ============================================================
+   Posts -- what the brands themselves published
+   ============================================================
+   Fills the Content performance table. Our own posts carry a
+   MEASURED reach (that is what a Page's own insights give you);
+   a competitor's carries only an estimate, because no platform
+   reports a rival's reach to anyone.
+
+   permalink is left EMPTY on purpose. A demo post has no real
+   post behind it, and a plausible-looking facebook.com/... link
+   that 404s is worse than an honest blank -- the table marks it
+   "No public link" and Evidence mode filters it out.
+============================================================ */
+$postCopy = [
+    ['SWR Pipe & Fittings', 'video', 'Product education'],
+    ['ভার্জিন ম্যাটেরিয়ালে তৈরি A1 Class Pipe, কঠিন চাপেও থাকে ?', 'video', 'Product education'],
+    ['HDPE Coil Pipe', 'video', 'Product education'],
+    ['এ-ওয়ান পলিমার পরিবারের পক্ষ থেকে সবাইকে মহান বিজয় দিবসের শুভেচ্ছা।', 'photo', 'Occasion'],
+    ['এ-ওয়ান ওয়াটার পাম্প চলে শব্দহীন। দীর্ঘস্থায়ী পারফরম্যান্স', 'video', 'Product education'],
+    ['B500 DWR রডের গ্রেড চিনবেন কীভাবে?', 'video', 'Product education'],
+    ['ছাদ ঢালাইয়ের আগে এই ৫টি বিষয় দেখে নিন', 'video', 'Construction advice'],
+    ['আনোয়ার সিমেন্ট শীট — বৃষ্টিতেও নিশ্চিন্ত', 'photo', 'Product education'],
+    ['ডিলার হতে চান? যোগাযোগ করুন', 'photo', 'Dealer drive'],
+    ['আমাদের নতুন পরিবেশক নিয়োগ চলছে', 'link', 'Dealer drive'],
+    ['Anwar Ispat B600D-R now at your nearest dealer', 'photo', 'Product education'],
+    ['বন্যার্তদের পাশে আনোয়ার গ্রুপ', 'photo', 'CSR'],
+];
+
+$chByBrand = [];
+foreach (Db::rows(
+    "SELECT c.id, c.brand_id, c.platform, c.access, b.kind
+       FROM sl_channel c JOIN sl_brand b ON b.id = c.brand_id
+      WHERE c.status='ACTIVE' AND c.platform IN ('FACEBOOK','YOUTUBE')") as $c) {
+    $chByBrand[(int)$c['brand_id']][] = $c;
+}
+
+$insC = $pdo->prepare(
+    "INSERT INTO sl_content (channel_id, platform, ext_id, published_at, kind, title, body, permalink, thumb_url, duration_s, lang)
+     VALUES (?,?,?,?,?,?,?,'','',?,?)
+     ON DUPLICATE KEY UPDATE title = VALUES(title)");
+$insCM = $pdo->prepare(
+    "INSERT INTO sl_content_metric (content_id, snap_date, views, reach, likes, comments, shares, video_views, engagement, est_reach, source)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)
+     ON DUPLICATE KEY UPDATE reach = VALUES(reach), engagement = VALUES(engagement)");
+
+$posts = 0;
+foreach ($chByBrand as $bid => $chans) {
+    $brand = null;
+    foreach ($brandRows as $b) if ((int)$b['id'] === $bid) { $brand = $b; break; }
+    if (!$brand) continue;
+    $own = $brand['kind'] === 'OWN';
+    $howMany = $own ? $rnd(5, 11) : $rnd(0, 4);
+
+    for ($i = 0; $i < $howMany; $i++) {
+        $ch = $pick($chans);
+        [$copy, $kind, $pillar] = $pick($postCopy);
+        $when = date('Y-m-d H:i:s', strtotime('-' . $rnd(1, min($DAYS, 60)) . ' days') + $rnd(9, 21) * 3600);
+        $ext  = 'demo_post_' . $bid . '_' . $i . '_' . mt_rand(1000, 9999);
+        $isVid = $kind === 'video';
+
+        $insC->execute([(int)$ch['id'], (string)$ch['platform'], $ext, $when, $kind,
+                        $copy, $copy, $isVid ? $rnd(18, 140) : null,
+                        preg_match('/\p{Bengali}/u', $copy) ? 'bn' : 'en']);
+        $cid = (int)Db::one("SELECT id FROM sl_content WHERE platform=? AND ext_id=?",
+                            [(string)$ch['platform'], $ext], 0);
+        if (!$cid) continue;
+
+        // A few posts carry a Page the whole country saw; most do not.
+        $reach = $own ? ($chance(12) ? $rnd(400000, 1800000) : $rnd(900, 60000)) : $rnd(1500, 90000);
+        $er    = $rnd(10, 60) / 1000;
+        $eng   = max(5, (int)round($reach * $er));
+        $likes = (int)round($eng * 0.80);
+        $cmts  = (int)round($eng * 0.08);
+        $shrs  = max(0, $eng - $likes - $cmts);
+        $vv    = $isVid ? (int)round($reach * ($rnd(80, 180) / 1000)) : null;
+
+        $insCM->execute([$cid, date('Y-m-d'), $vv, $own ? $reach : null,
+                         $likes, $cmts, $shrs, $vv, $eng,
+                         $own ? null : $reach, $own ? 'OWN_INSIGHTS' : 'API']);
+        $posts++;
+    }
+}
+echo "  posts: $posts
+";
 
 /* ============================================================
    Press

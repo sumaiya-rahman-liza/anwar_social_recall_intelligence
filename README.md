@@ -133,10 +133,23 @@ words — Smart, Crown, Fresh, Aman, Tiger, Scan, Premier, Diamond — need an i
 specifically. Those rules exist because the naive version filed a **cricket prediction**
 and a **Kenyan climate-finance story** as competitor coverage.
 
+## Content performance
+
+A table of every post in the window, most reach first — thumbnail, title that opens the real
+post, format, published date and time, reach, engagement broken into reactions / comments /
+shares, video views and engagement rate. Modelled on the Digital Marketing table in the
+marketing portal, because that is the view the team already reads.
+
+Two differences, both about honesty: reach is marked *measured* on our own posts and
+*estimated* on a competitor's, and a post with no permalink says **No public link** rather
+than being dressed up as one that has. Demo posts deliberately carry no link — a
+plausible-looking `facebook.com/...` URL that 404s is worse than an honest blank.
+
 ## One login, four units
 
-Sign in once; the slider in the header moves between A1 Polymer, Anwar Cement, Anwar Ispat
-and Anwar Cement Sheet (← → also work). Cement shows cement: its own brands plus the
+**Staff ID and password. Nothing else.** The marketing app asks which unit you are before it
+lets you in; this does not. One person, one login, and the slider in the header moves between
+A1 Polymer, Anwar Cement, Anwar Ispat and Anwar Cement Sheet (← → also work). Cement shows cement: its own brands plus the
 competitors in *its* markets. Verified — Ispat's loudest rival is BSRM, Cement's is Shah
 Cement, and neither sees the other's.
 

@@ -16,14 +16,13 @@ if (Auth::check()) {
 
 $error = '';
 $staffId = '';
-$sbuId = (int)($_POST['sbu_id'] ?? 0);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Auth::checkToken($_POST['_t'] ?? null)) {
         $error = 'That form had gone stale. Try again.';
     } else {
         $staffId = trim((string)($_POST['staff_id'] ?? ''));
-        $r = Auth::login($staffId, (string)($_POST['password'] ?? ''), $sbuId);
+        $r = Auth::login($staffId, (string)($_POST['password'] ?? ''));
         if ($r['ok']) {
             $next = (string)($_GET['next'] ?? 'index.php');
             // Only ever redirect within this portal -- an open redirect
@@ -36,7 +35,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$units = Auth::units();
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -58,8 +56,8 @@ $units = Auth::units();
 
     <div class="card">
       <?php if ($error !== ''): ?><?php notice(e($error), 'bad'); ?><?php endif; ?>
-      <?php if (!$units): ?>
-        <?php notice('<strong>The unit list could not be loaded.</strong> ' . e(Db::mktReason()), 'bad'); ?>
+      <?php if (Db::mkt() === null): ?>
+        <?php notice('<strong>The login records are not reachable.</strong> ' . e(Db::mktReason()), 'bad'); ?>
       <?php endif; ?>
 
       <form method="post" autocomplete="on">
@@ -70,28 +68,18 @@ $units = Auth::units();
                  inputmode="numeric" autocomplete="username" required autofocus>
         </div>
         <div class="field">
-          <label for="sbu_id">Business unit</label>
-          <select id="sbu_id" name="sbu_id" required <?= $units ? '' : 'disabled' ?>>
-            <option value="">Choose…</option>
-            <?php foreach ($units as $u): ?>
-              <option value="<?= (int)$u['id'] ?>"<?= $sbuId === (int)$u['id'] ? ' selected' : '' ?>>
-                <?= e((string)$u['name']) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="field">
           <label for="password">Password</label>
           <input type="password" id="password" name="password" autocomplete="current-password" required>
         </div>
-        <button class="btn" type="submit" style="width:100%" <?= $units ? '' : 'disabled' ?>>Sign in</button>
+        <button class="btn" type="submit" style="width:100%">Sign in</button>
       </form>
     </div>
 
     <p class="muted" style="font-size:11.5px">
-      Same staff ID, unit and password as the marketing portal — this is the same account,
-      not a new one. The same staff number can exist in more than one unit, which is why the
-      unit is part of signing in. Passwords are checked against the marketing app; they are
-      not stored here and this portal cannot change them.
+      Same staff ID and password as the marketing portal — this is the same account, not a
+      new one. One sign-in reaches all four business units; slide between them once you are
+      in. Passwords are checked against the marketing app, are not stored here, and this
+      portal cannot change them.
     </p>
   </div>
 </div>
