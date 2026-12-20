@@ -47,6 +47,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $res['channels'], $res['ok'], $res['failed'], $res['items'], $res['seconds'],
                 $res['stopped_early'] ? ' Stopped on the time limit — run it again to continue.' : '');
             $tone = $res['failed'] > 0 ? 'warn' : 'good';
+        } elseif ($action === 'aikey') {
+            AiEngine::saveKey((string)($_POST['engine'] ?? ''), (string)($_POST['secret'] ?? ''));
+            $msg = 'Engine key saved. Run an audit from AI visibility.';
+        } elseif ($action === 'aitest') {
+            $r = AiEngine::test((string)($_POST['engine'] ?? ''));
+            $msg = $r['ok']
+                ? sprintf('Working (%d ms). It replied: "%s"', $r['ms'], $r['sample'])
+                : 'Failed: ' . $r['error'];
+            $tone = $r['ok'] ? 'good' : 'bad';
         } elseif ($action === 'calibrate') {
             $r = ReachModel::calibrate('FACEBOOK', 180);
             $n = ReachModel::backfill();
@@ -161,6 +170,70 @@ layout_head('Setup', 'setup.php');
       </tbody>
     </table>
   <?php endif; ?>
+</div>
+
+<!-- ============ AI Recall engines ============ -->
+<div class="card">
+  <div class="card__head">
+    <h2>Answer engines — AI Recall</h2>
+    <span class="muted" style="font-size:12px">keys sealed with AES-256-GCM</span>
+  </div>
+
+  <p class="sub" style="max-width:82ch">
+    AI Recall measures whether ChatGPT, Gemini and the rest name Anwar when somebody asks them
+    what to buy. It needs an API key from at least one engine — <strong>DeepSeek and Gemini are
+    the cheapest to start with</strong>; a full audit of 34 questions costs a few US cents.
+    <strong>Perplexity is the one that cites its sources</strong>, which is what makes the
+    Citations screen work.
+  </p>
+
+  <?php if (Auth::isAdmin()): ?>
+  <form method="post" class="filters">
+    <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+    <input type="hidden" name="action" value="aikey">
+    <div class="field">
+      <label for="aie">Engine</label>
+      <select id="aie" name="engine">
+        <?php foreach (AiEngine::all() as $en): ?>
+          <option value="<?= e((string)$en['code']) ?>"><?= e((string)$en['name']) ?> — <?= e((string)$en['model']) ?></option>
+        <?php endforeach; ?>
+      </select>
+    </div>
+    <div class="field">
+      <label for="aik">API key</label>
+      <input type="password" id="aik" name="secret" style="min-width:300px" autocomplete="off">
+    </div>
+    <button class="btn btn--sm" type="submit">Save key</button>
+  </form>
+  <p class="muted" style="font-size:12px">Leave blank and save to disconnect an engine.</p>
+  <?php endif; ?>
+
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>Engine</th><th>Model</th><th>Cites sources</th><th>State</th><th>Last error</th><th></th></tr></thead>
+      <tbody>
+      <?php foreach (AiEngine::all() as $en): ?>
+        <tr>
+          <td><strong><?= e((string)$en['name']) ?></strong></td>
+          <td class="muted" style="font-family:var(--mono);font-size:11.5px"><?= e((string)$en['model']) ?></td>
+          <td><?= (int)$en['browses'] === 1 ? '<span class="pill pill--pos">Yes</span>' : '<span class="pill">No</span>' ?></td>
+          <td><?= $en['status'] === 'ACTIVE' ? '<span class="pill pill--pos">Connected</span>' : '<span class="pill">No key</span>' ?></td>
+          <td class="muted" style="font-size:11.5px;max-width:40ch"><?= e((string)$en['last_error']) ?: '—' ?></td>
+          <td>
+            <?php if (Auth::isAdmin() && $en['status'] === 'ACTIVE'): ?>
+            <form method="post" style="margin:0">
+              <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+              <input type="hidden" name="action" value="aitest">
+              <input type="hidden" name="engine" value="<?= e((string)$en['code']) ?>">
+              <button class="btn btn--ghost btn--sm" type="submit">Test</button>
+            </form>
+            <?php endif; ?>
+          </td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
 </div>
 
 <!-- ============ the reach model ============ -->

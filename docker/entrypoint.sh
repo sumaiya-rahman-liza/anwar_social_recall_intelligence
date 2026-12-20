@@ -180,6 +180,17 @@ else
   say "evidence/alert schema already present, skipping 004"
 fi
 
+HAS_AI=$(mysql_do -N -B "$DB_NAME" -e   "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_ai_audit'" 2>/dev/null || echo 0)
+
+if [ "$HAS_AI" = "0" ]; then
+  say "applying 005_ai_recall.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/005_ai_recall.sql
+  say "applying 006_ai_questions.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/006_ai_questions.sql
+else
+  say "AI Recall schema already present, skipping 005/006"
+fi
+
 # ---------- demo data ----------
 MENTIONS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_mention" 2>/dev/null || echo 0)
 if [ "$SEED_DEMO" = "true" ] && [ "$MENTIONS" = "0" ]; then

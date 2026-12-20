@@ -41,6 +41,8 @@ require __DIR__ . '/Listen/ReachModel.php';
 require __DIR__ . '/Listen/ShareOfVoice.php';
 require __DIR__ . '/Listen/Insights.php';
 require __DIR__ . '/Listen/AlertEngine.php';
+require __DIR__ . '/Listen/AiEngine.php';
+require __DIR__ . '/Listen/AiRecall.php';
 require __DIR__ . '/Listen/Collectors/Collector.php';
 require __DIR__ . '/Listen/Collectors/YouTubeCollector.php';
 require __DIR__ . '/Listen/Collectors/YouTubeListenCollector.php';

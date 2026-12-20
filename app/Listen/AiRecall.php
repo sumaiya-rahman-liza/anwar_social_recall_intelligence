@@ -1,0 +1,491 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Running an audit, and reading the answers.
+ *
+ * The measurement is simple to state and fiddly to do honestly:
+ * ask the engines a buying question, then work out which companies
+ * they named, how they spoke about each, and which pages they read.
+ *
+ * THE THREE THINGS EXTRACTED FROM EACH ANSWER
+ * -------------------------------------------
+ *   brands     which tracked companies appear, in what order
+ *   stance     recommended, merely listed, or warned against
+ *   citations  which URLs the engine quoted
+ *
+ * STANCE IS THE MEASURE THAT MATTERS
+ * ----------------------------------
+ * Appearing in a table of eleven suppliers is not the same as being
+ * the brand the engine tells someone to buy. A portal that counts
+ * both as "visibility" flatters itself; this one separates them, and
+ * the Perception screen reports them apart.
+ *
+ * WHY MATCHING IS CONSERVATIVE
+ * ----------------------------
+ * The same trap as everywhere else in this codebase: short brand
+ * names are ordinary words. "Smart", "Crown", "Fresh", "Tiger" and
+ * "Premier" appear in English prose constantly, and counting those as
+ * brand mentions would invent visibility that is not there. So a
+ * brand matches on a word boundary, generic single words need an
+ * industry word nearby, and anything uncertain is left out.
+ */
+final class AiRecall
+{
+    /* ============================================================
+       RUNNING AN AUDIT
+       ============================================================ */
+
+    /**
+     * @return array{ok:bool, audit_id:int, answers:int, errors:string[]}
+     */
+    public static function runAudit(?int $sbuId, array $engineCodes = [], int $maxQuestions = 0,
+                                    string $label = ''): array
+    {
+        $out = ['ok' => false, 'audit_id' => 0, 'answers' => 0, 'errors' => []];
+
+        $engines = AiEngine::active();
+        if ($engineCodes) {
+            $engines = array_values(array_filter($engines,
+                static fn($e) => in_array((string)$e['code'], $engineCodes, true)));
+        }
+        if (!$engines) {
+            $out['errors'][] = 'No answer engine is switched on. Add an API key on Setup — '
+                             . 'one is enough to start, and DeepSeek or Gemini cost very little.';
+            return $out;
+        }
+
+        $qSql = "SELECT * FROM sl_ai_question WHERE status='ACTIVE'";
+        $qArgs = [];
+        if ($sbuId !== null) { $qSql .= ' AND (sbu_id IS NULL OR sbu_id = ?)'; $qArgs[] = $sbuId; }
+        $qSql .= ' ORDER BY id';
+        if ($maxQuestions > 0) $qSql .= ' LIMIT ' . $maxQuestions;
+        $questions = Db::rows($qSql, $qArgs);
+
+        if (!$questions) {
+            $out['errors'][] = 'No questions to ask. Add some on the Questions screen.';
+            return $out;
+        }
+
+        Db::run("INSERT INTO sl_ai_audit (sbu_id, label, state, engines, questions_n)
+                 VALUES (?,?, 'RUNNING', ?, ?)",
+            [$sbuId, $label ?: ('Audit ' . date('j M Y, H:i')),
+             implode(',', array_column($engines, 'code')), count($questions)]);
+        $auditId = (int)Db::pdo()->lastInsertId();
+        $out['audit_id'] = $auditId;
+
+        $brands = self::brandIndex($sbuId);
+        $domains = self::domainIndex();
+        $n = 0;
+
+        foreach ($questions as $q) {
+            foreach ($engines as $e) {
+                $r = AiEngine::ask($e, (string)$q['text']);
+
+                Db::run("INSERT INTO sl_ai_answer
+                           (audit_id, question_id, engine, body, ok, error, latency_ms, tokens_in, tokens_out)
+                         VALUES (?,?,?,?,?,?,?,?,?)",
+                    [$auditId, (int)$q['id'], (string)$e['code'],
+                     $r['ok'] ? $r['body'] : null, $r['ok'] ? 1 : 0,
+                     mb_substr($r['error'], 0, 500), $r['ms'], $r['in'], $r['out']]);
+                $answerId = (int)Db::pdo()->lastInsertId();
+
+                if (!$r['ok']) {
+                    $out['errors'][] = $e['name'] . ': ' . $r['error'];
+                    continue;
+                }
+
+                $found = self::parse($answerId, $auditId, $r['body'], $brands, $domains);
+                Db::run("UPDATE sl_ai_answer SET named_any = ?, named_ours = ? WHERE id = ?",
+                    [$found['any'] ? 1 : 0, $found['ours'] ? 1 : 0, $answerId]);
+                $n++;
+            }
+        }
+
+        // Visibility: the share of successful answers that named us.
+        $vis = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
+                          FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]);
+        $visibility = (int)($vis['total'] ?? 0) > 0
+            ? round(100 * (int)$vis['ours'] / (int)$vis['total'], 2) : null;
+
+        Db::run("UPDATE sl_ai_audit
+                    SET state = ?, answers_n = ?, visibility = ?, finished_at = NOW()
+                  WHERE id = ?",
+            [$n > 0 ? 'MEASURED' : 'FAILED', $n, $visibility, $auditId]);
+
+        $out['ok'] = $n > 0;
+        $out['answers'] = $n;
+        return $out;
+    }
+
+    /* ============================================================
+       PARSING ONE ANSWER
+       ============================================================ */
+
+    /** Brands to look for, with their aliases. */
+    public static function brandIndex(?int $sbuId = null): array
+    {
+        $sql = "SELECT b.id, b.name, b.company, b.kind FROM sl_brand b WHERE b.status='ACTIVE'";
+        $args = [];
+        if ($sbuId !== null) {
+            $sql .= " AND (b.sbu_id = ? OR EXISTS (
+                        SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+                         WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
+            $args = [$sbuId, $sbuId];
+        }
+        $out = [];
+        foreach (Db::rows($sql, $args) as $b) {
+            $aliases = [(string)$b['name']];
+            if (trim((string)$b['company']) !== '') $aliases[] = (string)$b['company'];
+            $out[] = [
+                'id' => (int)$b['id'], 'name' => (string)$b['name'],
+                'is_ours' => $b['kind'] === 'OWN',
+                'aliases' => array_values(array_unique(array_filter($aliases))),
+            ];
+        }
+        return $out;
+    }
+
+    private static function domainIndex(): array
+    {
+        $out = [];
+        foreach (Db::rows("SELECT domain, owner, brand_id FROM sl_ai_domain") as $d) {
+            $out[strtolower((string)$d['domain'])] = $d;
+        }
+        return $out;
+    }
+
+    /**
+     * Pull brands, stance and citations out of one answer.
+     *
+     * @return array{any:bool, ours:bool, brands:int, citations:int}
+     */
+    public static function parse(int $answerId, int $auditId, string $body,
+                                 array $brands, array $domains): array
+    {
+        $lower = mb_strtolower($body);
+        $any = false; $ours = false; $nb = 0;
+
+        $insB = Db::pdo()->prepare(
+            "INSERT INTO sl_ai_brand_mention
+               (answer_id, audit_id, brand_id, brand_name, is_ours, stance, rank_pos, snippet)
+             VALUES (?,?,?,?,?,?,?,?)");
+
+        foreach ($brands as $b) {
+            $pos = null;
+            foreach ($b['aliases'] as $alias) {
+                $p = self::findBrand($lower, $alias);
+                if ($p !== null && ($pos === null || $p < $pos)) $pos = $p;
+            }
+            if ($pos === null) continue;
+
+            $snippet = self::around($body, $pos, 260);
+            $stance  = self::stance($snippet, $b['name']);
+
+            // Order of first appearance, 1-based, by character offset.
+            $insB->execute([$answerId, $auditId, $b['id'], $b['name'],
+                            $b['is_ours'] ? 1 : 0, $stance, $pos, mb_substr($snippet, 0, 600)]);
+            $any = true; $nb++;
+            if ($b['is_ours']) $ours = true;
+        }
+
+        // Rewrite rank_pos as a 1..n ordering rather than a raw
+        // character offset -- "third named" is meaningful, "character
+        // 1,482" is not.
+        $rows = Db::rows("SELECT id FROM sl_ai_brand_mention
+                           WHERE answer_id = ? ORDER BY rank_pos", [$answerId]);
+        foreach ($rows as $i => $r) {
+            Db::run("UPDATE sl_ai_brand_mention SET rank_pos = ? WHERE id = ?", [$i + 1, (int)$r['id']]);
+        }
+
+        $nc = self::citations($answerId, $auditId, $body, $domains);
+        return ['any' => $any, 'ours' => $ours, 'brands' => $nb, 'citations' => $nc];
+    }
+
+    /**
+     * Where a brand name appears, or null.
+     *
+     * Word-boundary matched, with hyphens treated as part of the word,
+     * and single generic words needing an industry term nearby.
+     */
+    private static function findBrand(string $lowerBody, string $alias): ?int
+    {
+        $a = mb_strtolower(trim($alias));
+        if ($a === '' || mb_strlen($a) < 2) return null;
+
+        $edge = '[\p{L}\p{N}\-\x{2010}-\x{2015}]';
+        if (!preg_match('/(?<!' . $edge . ')' . preg_quote($a, '/') . '(?!' . $edge . ')/u',
+                        $lowerBody, $m, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+        $byteOffset = $m[0][1];
+
+        // Generic one-word brands need industry context within a
+        // sentence or so, otherwise "premier quality" counts as the
+        // brand Premier.
+        static $ambiguous = ['smart', 'crown', 'fresh', 'aman', 'tiger', 'lira', 'scan',
+                             'premier', 'diamond', 'woodland', 'import'];
+        if (in_array($a, $ambiguous, true)) {
+            $window = mb_strtolower(self::around($lowerBody, $byteOffset, 160));
+            if (!preg_match('/cement|steel|rod|rebar|pipe|sheet|roof|polymer|brand|company|'
+                          . 'manufacturer|supplier|ltd|group/u', $window)) {
+                return null;
+            }
+        }
+        return $byteOffset;
+    }
+
+    /** Text around a byte offset, for the snippet and the stance read. */
+    private static function around(string $s, int $byteOffset, int $width): string
+    {
+        $start = max(0, $byteOffset - (int)($width / 2));
+        $slice = substr($s, $start, $width);
+        // Trim to a valid UTF-8 boundary; a half character breaks the
+        // page it is printed on.
+        return (string)preg_replace('/^[\x80-\xBF]+|[\x80-\xBF]+$/', '',
+            mb_convert_encoding($slice, 'UTF-8', 'UTF-8'));
+    }
+
+    /**
+     * Recommended, merely listed, or warned against.
+     *
+     * Read from the words around the mention. Deliberately biased
+     * toward LISTED: claiming an engine recommended us when it only
+     * tabulated us would be the most flattering possible error, so the
+     * threshold for RECOMMENDED is a phrase that actually recommends.
+     */
+    public static function stance(string $snippet, string $brand): string
+    {
+        $s = mb_strtolower($snippet);
+
+        if (preg_match('/\b(avoid|not recommend|do not (buy|use)|poor quality|counterfeit|fake|'
+                     . 'complaint|problem with|stay away|beware)\b/u', $s)) {
+            return 'WARNED';
+        }
+        if (preg_match('/\b(best|top|recommend|recommended|go with|ideal|preferred|'
+                     . 'most trusted|market leader|first choice|widely regarded|strong choice|'
+                     . 'excellent|reliable choice|suggest)\b/u', $s)) {
+            return 'RECOMMENDED';
+        }
+        return 'LISTED';
+    }
+
+    /** URLs quoted in the answer. */
+    private static function citations(int $answerId, int $auditId, string $body, array $domains): int
+    {
+        if (!preg_match_all('~https?://[^\s<>\)\]"\']+~u', $body, $m)) return 0;
+
+        $ins = Db::pdo()->prepare(
+            "INSERT INTO sl_ai_citation (answer_id, audit_id, url, domain, owner, brand_id)
+             VALUES (?,?,?,?,?,?)");
+        $seen = [];
+        $n = 0;
+
+        foreach ($m[0] as $url) {
+            $url = rtrim($url, '.,;:');
+            $host = strtolower((string)(parse_url($url, PHP_URL_HOST) ?: ''));
+            if ($host === '') continue;
+            $host = preg_replace('/^www\./', '', $host) ?? $host;
+            if (isset($seen[$url])) continue;
+            $seen[$url] = true;
+
+            $owner = 'OTHER'; $brandId = null;
+            foreach ($domains as $d => $meta) {
+                if ($host === $d || str_ends_with($host, '.' . $d)) {
+                    $owner = $meta['owner'] === 'OURS' ? 'OURS' : 'RIVAL';
+                    $brandId = $meta['brand_id'] === null ? null : (int)$meta['brand_id'];
+                    break;
+                }
+            }
+            $ins->execute([$answerId, $auditId, mb_substr($url, 0, 600),
+                           mb_substr($host, 0, 190), $owner, $brandId]);
+            $n++;
+        }
+        return $n;
+    }
+
+    /* ============================================================
+       READING
+       ============================================================ */
+
+    public static function audits(?int $sbuId = null, int $limit = 20): array
+    {
+        $sql = "SELECT * FROM sl_ai_audit WHERE 1=1";
+        $args = [];
+        if ($sbuId !== null) { $sql .= ' AND (sbu_id IS NULL OR sbu_id = ?)'; $args[] = $sbuId; }
+        return Db::rows($sql . ' ORDER BY started_at DESC LIMIT ' . max(1, $limit), $args);
+    }
+
+    public static function latestAudit(?int $sbuId = null): ?array
+    {
+        $a = self::audits($sbuId, 1);
+        return $a[0] ?? null;
+    }
+
+    /** The competitor table: visibility, share of voice, position, stance. */
+    public static function leaderboard(int $auditId): array
+    {
+        $rows = Db::rows(
+            "SELECT v.*, b.slug, b.kind FROM sl_v_ai_brand v
+               LEFT JOIN sl_brand b ON b.id = v.brand_id
+              WHERE v.audit_id = ?
+              ORDER BY v.answers_named DESC", [$auditId]);
+
+        $totalMentions = 0;
+        foreach ($rows as $r) $totalMentions += (int)$r['answers_named'];
+
+        foreach ($rows as $i => $r) {
+            $tot = max(1, (int)$r['answers_total']);
+            $named = (int)$r['answers_named'];
+            $rows[$i]['visibility'] = round(100 * $named / $tot, 1);
+            $rows[$i]['sov']        = $totalMentions > 0 ? round(100 * $named / $totalMentions, 1) : 0.0;
+            // Win rate: of the answers that named it, how often was it
+            // actually recommended rather than merely listed.
+            $rows[$i]['win_rate']   = $named > 0 ? round(100 * (int)$r['recommended'] / $named, 1) : 0.0;
+        }
+        return $rows;
+    }
+
+    /** Per-question performance. */
+    public static function prompts(int $auditId): array
+    {
+        return Db::rows(
+            "SELECT q.id, q.text, q.topic, q.intent, q.lang,
+                    COUNT(DISTINCT a.id)                                    AS answers,
+                    SUM(a.named_ours)                                       AS named_us,
+                    SUM(a.named_any = 0)                                    AS named_nobody,
+                    (SELECT ROUND(AVG(bm.rank_pos),1) FROM sl_ai_brand_mention bm
+                       JOIN sl_ai_answer a2 ON a2.id = bm.answer_id
+                      WHERE a2.question_id = q.id AND a2.audit_id = ? AND bm.is_ours = 1) AS avg_pos,
+                    (SELECT COUNT(*) FROM sl_ai_brand_mention bm
+                       JOIN sl_ai_answer a3 ON a3.id = bm.answer_id
+                      WHERE a3.question_id = q.id AND a3.audit_id = ?
+                        AND bm.is_ours = 1 AND bm.stance = 'RECOMMENDED')   AS recommended
+               FROM sl_ai_question q
+               JOIN sl_ai_answer a ON a.question_id = q.id AND a.audit_id = ? AND a.ok = 1
+              GROUP BY q.id, q.text, q.topic, q.intent, q.lang
+              ORDER BY named_us DESC, answers DESC",
+            [$auditId, $auditId, $auditId]);
+    }
+
+    /** Which domains the engines read. */
+    public static function citationsByDomain(int $auditId, int $limit = 40): array
+    {
+        return Db::rows(
+            "SELECT c.domain, c.owner, MAX(b.name) AS brand_name,
+                    COUNT(*) AS cited,
+                    COUNT(DISTINCT c.answer_id) AS answers
+               FROM sl_ai_citation c
+               LEFT JOIN sl_brand b ON b.id = c.brand_id
+              WHERE c.audit_id = ?
+              GROUP BY c.domain, c.owner
+              ORDER BY cited DESC LIMIT " . max(1, $limit), [$auditId]);
+    }
+
+    public static function answers(int $auditId, string $filter = 'ALL', int $limit = 80): array
+    {
+        $sql = "SELECT a.*, q.text AS question, q.topic, q.lang, e.name AS engine_name, e.accent
+                  FROM sl_ai_answer a
+                  JOIN sl_ai_question q ON q.id = a.question_id
+                  LEFT JOIN sl_ai_engine e ON e.code = a.engine
+                 WHERE a.audit_id = ?";
+        if ($filter === 'OURS')   $sql .= " AND a.named_ours = 1";
+        if ($filter === 'NOT')    $sql .= " AND a.named_ours = 0";
+        if ($filter === 'NOBODY') $sql .= " AND a.named_any = 0";
+        return Db::rows($sql . ' ORDER BY a.id LIMIT ' . max(1, $limit), [$auditId]);
+    }
+
+    /** Brands named in one answer. */
+    public static function answerBrands(int $answerId): array
+    {
+        return Db::rows("SELECT * FROM sl_ai_brand_mention WHERE answer_id = ? ORDER BY rank_pos",
+            [$answerId]);
+    }
+
+    /**
+     * What to do about it.
+     *
+     * Derived, not written: each action points at a specific gap the
+     * audit found, with the number behind it, so it can be argued with.
+     */
+    public static function actions(int $auditId, int $limit = 25): array
+    {
+        $out = [];
+
+        // Domains quoted for rivals and never for us.
+        foreach (Db::rows(
+            "SELECT c.domain, COUNT(*) cited,
+                    GROUP_CONCAT(DISTINCT b.name ORDER BY b.name SEPARATOR ', ') rivals
+               FROM sl_ai_citation c
+               LEFT JOIN sl_brand b ON b.id = c.brand_id
+              WHERE c.audit_id = ? AND c.owner <> 'OURS'
+              GROUP BY c.domain
+             HAVING cited >= 2
+              ORDER BY cited DESC LIMIT 12", [$auditId]) as $d) {
+            $out[] = [
+                'priority' => (int)$d['cited'] >= 8 ? 'High' : ((int)$d['cited'] >= 4 ? 'Medium' : 'Low'),
+                'title' => 'Get listed on ' . $d['domain'],
+                'why'   => sprintf('Quoted in %d answer(s)%s, never yours.', (int)$d['cited'],
+                            $d['rivals'] ? ' naming ' . $d['rivals'] : ''),
+                'team'  => 'PR', 'effort' => '1–2 weeks',
+            ];
+        }
+
+        // Questions where the engines recommended nobody we track.
+        $none = (int)Db::one("SELECT COUNT(*) FROM sl_ai_answer
+                               WHERE audit_id = ? AND ok = 1 AND named_any = 0", [$auditId], 0);
+        if ($none > 0) {
+            $out[] = ['priority' => 'High',
+                'title' => 'Answer the questions where no company is recommended',
+                'why'   => sprintf('%d answer(s) named none of the companies tracked — an open '
+                                 . 'field rather than a loss.', $none),
+                'team'  => 'Content team', 'effort' => '1–2 weeks'];
+        }
+
+        // Named but never recommended.
+        $weak = Db::row("SELECT COUNT(*) named, SUM(stance='RECOMMENDED') rec
+                           FROM sl_ai_brand_mention WHERE audit_id = ? AND is_ours = 1", [$auditId]);
+        if ((int)($weak['named'] ?? 0) > 0 && (int)($weak['rec'] ?? 0) === 0) {
+            $out[] = ['priority' => 'High',
+                'title' => 'We are listed but never recommended',
+                'why'   => sprintf('Named in %d answer(s) and recommended in none. Being in the '
+                                 . 'table is not being the choice.', (int)$weak['named']),
+                'team'  => 'Content team', 'effort' => '2–4 weeks'];
+        }
+
+        usort($out, static fn($a, $b) =>
+            ['High' => 0, 'Medium' => 1, 'Low' => 2][$a['priority']] <=>
+            ['High' => 0, 'Medium' => 1, 'Low' => 2][$b['priority']]);
+        return array_slice($out, 0, $limit);
+    }
+
+    /** Headline figures for the Visibility screen. */
+    public static function summary(int $auditId): array
+    {
+        $a = Db::row("SELECT * FROM sl_ai_audit WHERE id = ?", [$auditId]) ?: [];
+        $board = self::leaderboard($auditId);
+
+        $ours = null; $rank = 0;
+        foreach ($board as $i => $r) if ((int)$r['is_ours'] === 1) { $ours = $r; $rank = $i + 1; break; }
+
+        $cit = Db::row("SELECT COUNT(*) total, SUM(owner='OURS') ours
+                          FROM sl_ai_citation WHERE audit_id = ?", [$auditId]) ?: [];
+
+        return [
+            'audit'       => $a,
+            'visibility'  => $ours['visibility'] ?? 0.0,
+            'rank'        => $rank,
+            'brands'      => count($board),
+            'recommended' => (int)($ours['recommended'] ?? 0),
+            'listed'      => (int)($ours['listed'] ?? 0),
+            'warned'      => (int)($ours['warned'] ?? 0),
+            'avg_pos'     => $ours['avg_position'] ?? null,
+            'win_rate'    => $ours['win_rate'] ?? 0.0,
+            'leader'      => $board[0] ?? null,
+            'cit_total'   => (int)($cit['total'] ?? 0),
+            'cit_ours'    => (int)($cit['ours'] ?? 0),
+            'cit_share'   => (int)($cit['total'] ?? 0) > 0
+                             ? round(100 * (int)$cit['ours'] / (int)$cit['total'], 1) : 0.0,
+        ];
+    }
+}

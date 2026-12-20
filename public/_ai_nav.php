@@ -1,0 +1,110 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Shared furniture for the AI Recall screens.
+ *
+ * Every one of them is a view of ONE audit, so they all need the same
+ * three things: which audit is being read, a row of tabs to move
+ * between views of it, and an honest statement of whether anything is
+ * switched on at all.
+ */
+
+/** The audit being viewed: ?audit=N, else the latest for this unit. */
+function aiAudit(): ?array
+{
+    $id = (int)($_GET['audit'] ?? 0);
+    if ($id > 0) {
+        $a = Db::row("SELECT * FROM sl_ai_audit WHERE id = ?", [$id]);
+        if ($a) return $a;
+    }
+    return AiRecall::latestAudit(Unit::id() ?: null);
+}
+
+/** Tabs across the top of every AI screen, plus the run button. */
+function aiNav(string $active, ?array $audit): void
+{
+    $tabs = [
+        'ai.php'            => 'Visibility',
+        'ai-competitors.php'=> 'Competitors',
+        'ai-prompts.php'    => 'Questions',
+        'ai-answers.php'    => 'Answers',
+        'ai-citations.php'  => 'Citations',
+        'ai-actions.php'    => 'Actions',
+        'ai-audits.php'     => 'Audits',
+    ];
+    $q = $audit ? '?audit=' . (int)$audit['id'] : '';
+    ?>
+    <div class="toolbar">
+      <div class="tabs">
+        <?php foreach ($tabs as $href => $label): ?>
+          <a href="<?= e($href . $q) ?>" class="<?= $active === $href ? 'is-active' : '' ?>"><?= e($label) ?></a>
+        <?php endforeach; ?>
+      </div>
+      <span class="toolbar__sp"></span>
+      <?php if ($audit): ?>
+        <span class="muted" style="font-size:11.5px">
+          <?= e((string)$audit['label']) ?> ·
+          <?= (int)$audit['answers_n'] ?> answers ·
+          <?= e(ago((string)$audit['started_at'])) ?>
+        </span>
+      <?php endif; ?>
+      <form method="post" action="ai.php" style="margin:0;display:flex;gap:6px;align-items:center">
+        <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+        <input type="hidden" name="do" value="run">
+        <select name="max" style="width:auto;font-size:12px;padding:5px 8px">
+          <option value="5">5 questions</option>
+          <option value="8" selected>8 questions</option>
+          <option value="16">16 questions</option>
+          <option value="0">All questions</option>
+        </select>
+        <button class="btn btn--dark btn--sm" type="submit">+ New audit</button>
+      </form>
+    </div>
+    <?php
+}
+
+/**
+ * Is anything actually switched on?
+ *
+ * Shown on every AI screen rather than only on Setup, because the
+ * commonest reason one of these pages is empty is that no engine has
+ * a key — and a reader should never have to go hunting for that.
+ */
+function aiReadiness(?array $audit): void
+{
+    $engines = AiEngine::all();
+    $live = array_values(array_filter($engines, static fn($e) => $e['status'] === 'ACTIVE'));
+
+    if (!$live) {
+        notice('<strong>No answer engine is connected yet, so nothing can be measured.</strong> '
+            . 'This section needs an API key from at least one of ChatGPT, Gemini, DeepSeek, '
+            . 'Perplexity, Claude or Grok. <strong>DeepSeek and Gemini are the cheapest to start '
+            . 'with</strong> — a full audit of 34 questions costs a few US cents. '
+            . 'Add one on <a href="setup.php">Setup</a>.', 'warn');
+        return;
+    }
+
+    $names = implode(', ', array_column($live, 'name'));
+    $broken = array_values(array_filter($live, static fn($e) => trim((string)$e['last_error']) !== ''));
+
+    if ($broken) {
+        notice('<strong>' . e($broken[0]['name']) . ' last failed:</strong> '
+            . e((string)$broken[0]['last_error']) . ' Check the key on <a href="setup.php">Setup</a>.', 'bad');
+    }
+
+    if (!$audit) {
+        notice('<strong>' . count($live) . ' engine(s) ready:</strong> ' . e($names)
+            . '. Run the first audit from the button above.', 'info');
+    }
+}
+
+/** How a company was spoken of, as a pill. */
+function stancePill(string $stance): string
+{
+    return match ($stance) {
+        'RECOMMENDED' => '<span class="pill pill--pos">Recommended</span>',
+        'WARNED'      => '<span class="pill pill--neg">Warned against</span>',
+        default       => '<span class="pill">Just listed</span>',
+    };
+}

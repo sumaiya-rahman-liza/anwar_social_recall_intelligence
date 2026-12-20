@@ -133,6 +133,45 @@ words — Smart, Crown, Fresh, Aman, Tiger, Scan, Premier, Diamond — need an i
 specifically. Those rules exist because the naive version filed a **cricket prediction**
 and a **Kenyan climate-finance story** as competitor coverage.
 
+## The second half: AI Recall
+
+A growing share of "which cement should I buy" never reaches a search results page. ChatGPT,
+Gemini, Copilot and Perplexity answer it directly, name two or three brands, and the buyer
+never sees a tenth link. **If Anwar is not one of those brands, we are invisible in a channel
+that appears in no existing report.** The sidebar is divided accordingly: Social on top, AI
+Recall below.
+
+An audit asks every tracked question to every connected engine, stores the answer **in full**,
+and extracts three things:
+
+| | |
+|---|---|
+| **Brands** | which tracked companies were named, and in what order |
+| **Stance** | recommended · just listed · warned against |
+| **Citations** | which URLs the engine read before answering |
+
+**Stance is the measure that matters.** Appearing in a table of eleven suppliers is not the
+same as being the brand the engine tells somebody to buy; a portal that counts both as
+"visibility" flatters itself.
+
+Screens: **Visibility · Competitors · Questions · Answers · Citations · Actions · Audits.**
+
+Nothing is scraped — each engine is asked through its own documented API with our own key.
+The prompts never mention Anwar, because the moment a question names us it measures the
+prompt rather than the engine's opinion. 35 starter questions ship in
+`database/006_ai_questions.sql`, in English, Bangla and Banglish, because a Dhaka contractor
+types *"chad dhalai er jonno kon cement bhalo"* and the engines answer that differently.
+
+**To switch it on:** add one API key on Setup. DeepSeek and Gemini are the cheapest — a full
+34-question audit costs a few US cents. **Perplexity is the one that cites its sources**,
+which is what makes the Citations screen work; the others name brands without telling you
+where they read about them.
+
+Stated plainly: these models are non-deterministic and personalised. An audit measures what
+the engines said **to us, from one place, with no chat history, at one moment**. It is a
+sample, not a census — which is why every figure carries its answer count and why the Audits
+screen plots the trend across runs.
+
 ## Clickable proof, with no API key
 
 Every post links to the live item. The route that needs no credential at all:

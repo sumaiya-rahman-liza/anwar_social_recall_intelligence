@@ -448,6 +448,13 @@ table.posts .per { color: var(--good); font-weight: 700; }
 .rail li::before { content: ''; position: absolute; left: 0; top: 6px; width: 5px; height: 5px;
                    border-radius: 50%; background: var(--series-1); }
 
+/* ---------------- AI answer body ---------------- */
+
+.airesp { font-size: 13px; line-height: 1.6; color: var(--ink-2); max-height: 62vh;
+          overflow-y: auto; padding: 11px 13px; border-radius: var(--r-sm);
+          background: var(--surface-2); white-space: normal; overflow-wrap: anywhere; }
+.airesp strong { color: var(--ink); }
+
 /* ---------------- forms ---------------- */
 
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }

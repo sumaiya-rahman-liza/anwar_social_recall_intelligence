@@ -216,17 +216,25 @@ function emptyHint(array $f, string $what = 'mentions', int $showing = 0): void
    Page chrome
    ============================================================ */
 
+// Two halves of the same portal, divided in the sidebar because they
+// answer two different questions: what PEOPLE say about us, and what
+// the ANSWER ENGINES say about us. The second is a channel that
+// appears in no existing report and is growing fastest.
 const SL_NAV = [
-    ''            => [['index.php', 'Overview', 'grid'], ['reports.php', 'Custom reports', 'doc'],
-                      ['search.php', 'Quick search', 'search']],
-    'Monitor'     => [['posts.php', 'Content performance', 'grid2'], ['mentions.php', 'Mentions', 'chat'], ['influencers.php', 'Influencers', 'star'],
-                      ['media.php', 'Media', 'news']],
-    'Intelligence'=> [['brand-health.php', 'Brand health', 'shield'], ['community.php', 'Community', 'users'],
-                      ['competitors.php', 'Competitors', 'target'], ['trends.php', 'Trends', 'trend'],
-                      ['sov.php', 'Share of voice', 'pie']],
-    'Action'      => [['alerts.php', 'Alarms', 'bell'], ['opportunities.php', 'Opportunities', 'bolt'], ['reply.php', 'Reply agent', 'reply'],
-                      ['briefs.php', 'Briefs', 'brief'], ['channels.php', 'Channels', 'link'],
-                      ['setup.php', 'Setup', 'cog']],
+    ''                => [['index.php', 'Overview', 'grid'], ['reports.php', 'Custom reports', 'doc'],
+                          ['search.php', 'Quick search', 'search']],
+    'Social · Monitor'=> [['posts.php', 'Content performance', 'grid2'], ['mentions.php', 'Mentions', 'chat'],
+                          ['influencers.php', 'Influencers', 'star'], ['media.php', 'Media', 'news']],
+    'Social · Intelligence' => [['brand-health.php', 'Brand health', 'shield'], ['community.php', 'Community', 'users'],
+                          ['competitors.php', 'Competitors', 'target'], ['trends.php', 'Trends', 'trend'],
+                          ['sov.php', 'Share of voice', 'pie']],
+    'AI Recall'       => [['ai.php', 'AI visibility', 'spark'], ['ai-competitors.php', 'AI competitors', 'target'],
+                          ['ai-prompts.php', 'Questions', 'quest'], ['ai-answers.php', 'Answers', 'chat'],
+                          ['ai-citations.php', 'Citations', 'link'], ['ai-actions.php', 'AI actions', 'bolt'],
+                          ['ai-audits.php', 'Audits', 'doc']],
+    'Action'          => [['alerts.php', 'Alarms', 'bell'], ['opportunities.php', 'Opportunities', 'bolt'],
+                          ['reply.php', 'Reply agent', 'reply'], ['briefs.php', 'Briefs', 'brief'],
+                          ['channels.php', 'Channels', 'link'], ['setup.php', 'Setup', 'cog']],
 ];
 
 /**
@@ -287,6 +295,8 @@ function sl_icon(string $k): string
         'bolt'   => '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>',
         'bell'   => '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z"/><path d="M10 22h4"/>',
         'grid2'  => '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
+        'spark'  => '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
+        'quest'  => '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.8.7-.8 1.3v.3"/><path d="M12 17h.01"/>',
         'reply'  => '<path d="M9 7L4 12l5 5"/><path d="M4 12h9a7 7 0 0 1 7 7v1"/>',
         'brief'  => '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
         'link'   => '<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',
