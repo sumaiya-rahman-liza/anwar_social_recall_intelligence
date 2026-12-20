@@ -74,9 +74,13 @@ services:
     volumes:
       - app_storage:/var/www/html/storage
     ports:
-      # Dokploy routes through Traefik and does not need this, but it
-      # makes `docker compose up` locally work out of the box.
-      - "${APP_PORT:-8080}:80"
+      # Dokploy routes through Traefik by service name and never needs
+      # a host port. Publishing only the container port makes Docker
+      # assign a random host port, so two compose apps on one box can
+      # never collide -- the old fixed 8080:80 did, on first deploy.
+      # Set APP_PORT for a fixed mapping on a laptop:
+      #   APP_PORT=8080 docker compose up
+      - "${APP_PORT:+${APP_PORT}:}80"
 
   db:
     image: mysql:8.0

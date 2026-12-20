@@ -243,6 +243,10 @@ and everyone learns to ignore alarms.
 docker compose up -d        # then open http://localhost:8080
 ```
 
+With no APP_PORT set, Docker picks a random host port (so nothing on a
+shared box can collide); `docker compose port app 80` says which. For
+the fixed local port above, run `APP_PORT=8080 docker compose up -d`.
+
 The container bootstraps itself: waits for MySQL, applies all three migrations, creates the
 four unit logins, and seeds demo data so every screen has something in it. All of it is
 idempotent, so a redeploy keeps the database and changes nothing.
