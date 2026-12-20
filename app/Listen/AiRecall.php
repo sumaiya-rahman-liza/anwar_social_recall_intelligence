@@ -194,7 +194,23 @@ final class AiRecall
         // Anwar brand is a win for the group and must be counted,
         // whichever unit happened to ask the question. Competitors
         // stay scoped, because Morium's visibility tells Ispat nothing.
-        $sql = "SELECT b.id, b.name, b.company, b.kind FROM sl_brand b WHERE b.status='ACTIVE'";
+        //
+        // DETECTED IS NOT THE SAME AS OURS, though, and conflating the
+        // two is what made every unit's AI Recall read alike. `is_ours`
+        // is what drives "Our visibility", so while it meant "any of the
+        // eleven Anwar brands" each unit's headline was really the
+        // group's. A1 Polymer scored 11.5% on an audit in which A1
+        // Polymer, A1 Pump and Anwar Galvanizing were never named once:
+        // the entire figure was Anwar Ispat and Anwar Cement turning up
+        // in answers about pipes, which tells Polymer nothing about
+        // Polymer. Cement Sheet's 30% was the same borrowed number.
+        //
+        // So the brand stays in the index and its mention is still
+        // recorded -- "nobody named" stays correct, and a sister brand
+        // is still visible on the leaderboard -- but `is_ours` now means
+        // the audited unit's own brands, and a sister brand comes back
+        // as `is_group` instead.
+        $sql = "SELECT b.id, b.name, b.company, b.kind, b.sbu_id FROM sl_brand b WHERE b.status='ACTIVE'";
         $args = [];
         if ($sbuId !== null) {
             $sql .= " AND (b.kind = 'OWN' OR b.sbu_id = ? OR EXISTS (
@@ -232,10 +248,15 @@ final class AiRecall
                 $kept[] = $a;
             }
             if (!$kept) $kept = [(string)$b['name']];
+            $own = $b['kind'] === 'OWN';
+            // A group-wide audit ($sbuId null) has no unit to be "ours"
+            // relative to, so there every Anwar brand is ours again.
+            $mine = $own && ($sbuId === null || (int)$b['sbu_id'] === $sbuId);
             $out[] = [
                 'id' => $id, 'name' => (string)$b['name'],
-                'is_ours' => $b['kind'] === 'OWN',
-                'aliases' => $kept,
+                'is_ours'  => $mine,
+                'is_group' => $own && !$mine,
+                'aliases'  => $kept,
             ];
         }
         return $out;
