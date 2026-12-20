@@ -89,6 +89,8 @@ shell_head('Content performance', 'posts.php', ['Monitor']);
   <?= $asOf ? 'Numbers as of ' . e(date('j M', strtotime($asOf))) . '.' : '' ?>
 </p>
 
+<?php oursStrip(Insights::oursVsRivals($f)); ?>
+
 <?php filterBar($f, ['keep' => ['whose' => $whose, 'plat' => $platform, 'sort' => $sort]]); ?>
 
 <div class="toolbar">

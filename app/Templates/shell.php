@@ -480,6 +480,28 @@ function kpi(string $label, string $value, string $chip = '', string $note = '')
        . '</div>';
 }
 
+/**
+ * The ours-against-rivals strip shown under a listing page's heading.
+ *
+ * Every number on the page below it is a mixed pile of us and
+ * competitors; this line says which side of the pile is us, computed
+ * with the same filter as everything else on the page so the split
+ * always agrees with the totals beside it.
+ */
+function oursStrip(array $s): void
+{
+    $tot = (int)$s['ours'] + (int)$s['rivals'];
+    if ($tot === 0) return;
+    echo '<p class="note note--info" style="display:flex;gap:6px 22px;flex-wrap:wrap;align-items:baseline">'
+       . '<span><strong>Ours:</strong> ' . num((int)$s['ours'])
+       . ' <strong>(' . e(number_format((float)$s['ours_pct'], 1)) . '%)</strong></span>'
+       . '<span><strong>Rivals:</strong> ' . num((int)$s['rivals']) . '</span>'
+       . '<span><strong>Engagement:</strong> ours ' . num((int)$s['ours_eng'])
+       . ' · rivals ' . num((int)$s['rivals_eng']) . '</span>'
+       . '<span class="muted" style="font-size:11.5px">of everything this page is counting</span>'
+       . '</p>';
+}
+
 /** A small stat shown inside a card header strip. */
 function miniStat(string $label, string $value, string $chip = ''): void
 {

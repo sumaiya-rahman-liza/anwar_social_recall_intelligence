@@ -37,6 +37,8 @@ shell_head('Media', 'media.php', ['Monitor']);
   newspaper story moves more of the trade than a hundred group comments.
 </p>
 
+<?php oursStrip(Insights::oursVsRivals($f)); ?>
+
 <?php filterBar($f); ?>
 
 <?php if (!$outlets): ?>

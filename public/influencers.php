@@ -40,6 +40,8 @@ shell_head('Influencers', 'influencers.php', ['Monitor']);
   home-build channels. Ranked by how much of the conversation they carry, not by follower count.
 </p>
 
+<?php oursStrip(Insights::oursVsRivals($f)); ?>
+
 <?php filterBar($f); ?>
 <?php demoBanner($demoN, $f); ?>
 

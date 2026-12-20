@@ -241,6 +241,38 @@ final class Insights
        HEADLINES
        ============================================================ */
 
+    /**
+     * Us against the rest, under the current filter.
+     *
+     * Brand health answers "how are WE doing" and Competitors answers
+     * "who owns the market"; every other screen showed a mixed pile
+     * with no way to tell which side of it was us. One row, four
+     * numbers, same WHERE as everything else on the page -- so the
+     * split always agrees with the totals beside it.
+     *
+     * @return array{ours:int, rivals:int, ours_eng:int, rivals_eng:int, ours_pct:float}
+     */
+    public static function oursVsRivals(array $f): array
+    {
+        [$w, $a] = self::where($f);
+        $r = Db::row(
+            "SELECT SUM(b.kind='OWN')        AS ours,
+                    SUM(b.kind='COMPETITOR') AS rivals,
+                    SUM(IF(b.kind='OWN',        COALESCE(m.engagement,0), 0)) AS ours_eng,
+                    SUM(IF(b.kind='COMPETITOR', COALESCE(m.engagement,0), 0)) AS rivals_eng
+               FROM sl_mention m JOIN sl_brand b ON b.id = m.brand_id
+              WHERE 1=1 $w", $a) ?: [];
+        $ours   = (int)($r['ours'] ?? 0);
+        $rivals = (int)($r['rivals'] ?? 0);
+        return [
+            'ours'       => $ours,
+            'rivals'     => $rivals,
+            'ours_eng'   => (int)($r['ours_eng'] ?? 0),
+            'rivals_eng' => (int)($r['rivals_eng'] ?? 0),
+            'ours_pct'   => ($ours + $rivals) > 0 ? round(100 * $ours / ($ours + $rivals), 1) : 0.0,
+        ];
+    }
+
     public static function headline(array $f): array
     {
         [$w, $a] = self::where($f);

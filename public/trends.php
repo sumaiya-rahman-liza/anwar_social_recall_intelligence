@@ -26,6 +26,8 @@ shell_head('Trends', 'trends.php', ['Intelligence']);
   and the days a subject suddenly got loud.
 </p>
 
+<?php oursStrip(Insights::oursVsRivals($f)); ?>
+
 <?php filterBar($f); ?>
 <?php emptyHint($f, 'mentions', count($topics)); ?>
 <?php demoBanner($demoN, $f); ?>

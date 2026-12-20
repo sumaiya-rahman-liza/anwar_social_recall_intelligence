@@ -115,6 +115,253 @@ if (isset($opt['link']) && is_string($opt['link'])) {
     exit(0);
 }
 
+/* ---------------- --find ---------------- */
+//
+// Discover channels for every blind brand, with no API key.
+//
+//   php bin/yt-feed.php --find             link what passes the gates
+//   php bin/yt-feed.php --find --dry-run   show what would link, change nothing
+//   php bin/yt-feed.php --find --brand=aramit
+//
+// Discovery was the one step that still needed the Data API: search
+// costs 100 quota units, so 34 blind channels was a third of a day's
+// allowance and in practice nobody ever spent it. searchChannels()
+// reads the public results page instead, so this can simply be run.
+//
+// Every candidate passes the SAME two gates as a hand-typed handle:
+// nameMatches() on the title, then confirm() against the channel's own
+// feed. What links is saved verified=0 -- a name match is a good guess,
+// and the Channels screen shows guesses differently until a person
+// opens the channel and says it is really the company.
+if (isset($opt['find'])) {
+    $dry = isset($opt['dry-run']);
+    $sql = "SELECT c.id channel_id, b.id brand_id, b.name, b.slug, b.company,
+                   (SELECT GROUP_CONCAT(DISTINCT m.name SEPARATOR '|')
+                      FROM sl_brand_market bm JOIN sl_market m ON m.id = bm.market_id
+                     WHERE bm.brand_id = b.id) AS markets
+              FROM sl_channel c JOIN sl_brand b ON b.id = c.brand_id
+             WHERE c.platform='YOUTUBE' AND c.status='ACTIVE' AND b.status='ACTIVE'
+               AND c.access='UNRESOLVED'";
+    $args = [];
+    if (isset($opt['brand']) && is_string($opt['brand'])) { $sql .= " AND b.slug = ?"; $args[] = $opt['brand']; }
+    $rows = Db::rows($sql . " ORDER BY b.kind, b.name", $args);
+    $say(count($rows) . ' blind YouTube channel(s)' . ($dry ? ' (dry run)' : ''));
+
+    // The first dry run of the loose version of this would have linked
+    // "PHP Türkiye" as PHP Family, "AKS Dusra" as Abul Khair Steel and
+    // "Morium's Deen Diary" as the roofing brand -- 14 strangers out of
+    // 34. nameMatches() alone cannot carry discovery, because search
+    // candidates are adversarial in a way a hand-typed handle is not:
+    // somewhere on YouTube there is an exact-name channel for almost
+    // any short word. So a candidate links through one of two lanes,
+    // and anything else is printed as a suggestion for a person:
+    //
+    //   phrase    the whole brand phrase is in the title (two or more
+    //             distinctive words) -- "Seven Rings Cement" in "Seven
+    //             Rings Cement". Safe on its own.
+    //   context   weaker name evidence, so the channel's own blurb
+    //             must ALSO say what industry it is in AND show a
+    //             Bangladesh signal. "Shah Cement" passes; a namesake
+    //             vlogger in Lahore does not.
+    $norm = static fn(string $s): string =>
+        trim(preg_replace('/\s+/u', ' ',
+            mb_strtolower(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $s) ?? '')) ?? '');
+    $weak = ['group','ltd','limited','plc','bd','bangladesh','industries','company','co',
+             'cement','steel','official','the','and','ispat','polymer','plastic','plastics'];
+    // The context lane demands the brand's OWN industry, read off its
+    // market rows -- not industry in general. With a generic word list,
+    // "AFTAB FEED PRODUCTS LTD" (a poultry feed company) linked as the
+    // uPVC pipe brand Aftab, and ACI -- registered under Pumps -- linked
+    // to ACI Premio Plastics. Both are real Bangladeshi manufacturers;
+    // neither is the company the register is tracking. Generic words
+    // only when a brand has no market rows at all.
+    $marketWords = static function (?string $markets): array {
+        $generic = ['cement','concrete','steel','ispat','rod','rebar','pipe','upvc','pvc',
+                    'polymer','plastic','tank','roof','sheet','galvani','sanitary'];
+        $m = mb_strtolower((string)$markets);
+        if (trim($m) === '') return $generic;
+        $out = [];
+        foreach ([
+            'cement'  => ['cement', 'concrete'],
+            'sheet'   => ['sheet', 'roof', 'galvani'],
+            'roof'    => ['sheet', 'roof', 'galvani'],
+            'pipe'    => ['pipe', 'upvc', 'pvc'],
+            'fitting' => ['pipe', 'upvc', 'pvc', 'gi fitting'],
+            'rebar'   => ['steel', 'rod', 'rebar', 'tmt', 'ispat'],
+            'rod'     => ['steel', 'rod', 'rebar', 'tmt', 'ispat'],
+            'steel'   => ['steel', 'rod', 'rebar', 'tmt', 'ispat'],
+            'pump'    => ['pump'],
+            'tank'    => ['tank', 'water'],
+            'polymer' => ['polymer', 'plastic', 'pvc', 'pipe'],
+            'plastic' => ['polymer', 'plastic', 'pvc'],
+            'door'    => ['door', 'upvc'],
+            'sanitary'=> ['sanitary', 'bathroom'],
+        ] as $needle => $words) {
+            if (str_contains($m, $needle)) $out = array_merge($out, $words);
+        }
+        return $out ? array_values(array_unique($out)) : $generic;
+    };
+    $hasIndustry = static function (string $t, array $words): bool {
+        foreach ($words as $w) if (str_contains($t, $w)) return true;
+        return false;
+    };
+    $hasBangladesh = static fn(string $t): bool =>
+        str_contains($t, 'bangladesh') || str_contains($t, 'dhaka')
+        || str_contains($t, 'chattogram') || str_contains($t, 'chittagong')
+        || preg_match('/\bbd\b/', $t) === 1 || preg_match('/\p{Bengali}/u', $t) === 1;
+
+    // The search page's blurb comes and goes between requests, so the
+    // context lane reads the channel's own page instead: it publishes
+    // a country field the owner set, and its description in full. One
+    // extra free page per candidate that gets this far, cached so a
+    // channel surfacing for several brands is fetched once.
+    $pageCtx = [];
+    $channelPage = static function (string $id) use (&$pageCtx): string {
+        if (isset($pageCtx[$id])) return $pageCtx[$id];
+        $r = Http::get('https://www.youtube.com/channel/' . rawurlencode($id) . '/about',
+            ['Accept: text/html', 'Accept-Language: en']);
+        $t = '';
+        if ($r['status'] === 200) {
+            if (preg_match('/"country":"([^"]{2,40})"/', $r['body'], $m)) $t .= ' country ' . $m[1];
+            if (preg_match('/og:description" content="([^"]{0,400})/', $r['body'], $m)) {
+                $t .= ' ' . html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+        return $pageCtx[$id] = mb_strtolower($t);
+    };
+
+    $linked = 0; $skipped = 0;
+    foreach ($rows as $row) {
+        $brand = (string)$row['name'];
+        $nb = $norm($brand);
+        $nbTokens = array_values(array_diff(explode(' ', $nb), $weak));
+        $industryWords = $marketWords($row['markets'] ?? null);
+
+        // The company's legal name is a second brand phrase. "RSRM" is
+        // the brand, "Ratanpur Steel Re-Rolling Mills" is the channel
+        // YouTube actually has -- and the register already knows both.
+        $nc = $norm((string)$row['company']);
+        $ncTokens = array_values(array_diff(explode(' ', $nc), $weak));
+
+        // The brand name first; the company and a country-qualified
+        // form only as fallbacks. Each query is one free page.
+        $queries = [$brand, $brand . ' Bangladesh'];
+        if (trim((string)$row['company']) !== '' && (string)$row['company'] !== $brand) {
+            $queries[] = (string)$row['company'];
+        }
+
+        // Collect every candidate first, then give the phrase lane
+        // first refusal across ALL of them. First-hit-wins let "BENGAL
+        // PLASTIC TRADERS" -- a dealer with a chatty description --
+        // claim the brand while the manufacturer's own channel, two
+        // results later with an empty blurb, never got looked at.
+        $cands = [];
+        $seenIds = [];
+        foreach ($queries as $q) {
+            foreach ($yt->searchChannels($q, 6) as $cand) {
+                if (isset($seenIds[$cand['channel_id']])) continue;
+                $seenIds[$cand['channel_id']] = true;
+                $cands[] = $cand;
+            }
+            usleep(1200000); // be a polite guest between searches
+        }
+
+        $picked = null; $lane = ''; $why = '';
+        foreach (['phrase', 'context'] as $want) {
+            foreach ($cands as $cand) {
+                // Never attach a channel that already carries another
+                // brand: the same videos counted twice is exactly the
+                // double-counting the unique keys elsewhere forbid.
+                $owner = Db::one("SELECT b.name FROM sl_channel c JOIN sl_brand b ON b.id=c.brand_id
+                                   WHERE c.external_id = ? AND c.brand_id <> ?",
+                    [$cand['channel_id'], (int)$row['brand_id']]);
+                if ($owner) { $why = $why ?: ('that channel already carries ' . $owner); continue; }
+
+                $m = YouTubeFeedCollector::nameMatches($brand, $cand['title']);
+                if (!$m['ok']) { $why = $why ?: $m['reason']; continue; }
+
+                $nt = $norm($cand['title']);
+                $blurb = $nt . ' ' . $norm($cand['desc'] ?? '');
+                // Two or more words in the brand phrase, at least one
+                // of them distinctive, and the whole phrase inside the
+                // title. "Bengal Plastic" ⊂ "Bengal Plastics" and
+                // "Shaktiman Cement" = "Shaktiman Cement" pass; "Crown
+                // Cement" -- two ordinary words -- stays in the context
+                // lane, because an exact-name channel with no blurb
+                // could as easily be the Pakistani Crown Cement.
+                // Reverse containment -- the phrase swallowing the
+                // title -- only counts when the title itself has two or
+                // more words. "Hatim Group" contains "Hatim", but the
+                // one-word channel "Hatim" is a TV serial; a single
+                // word proves nothing in either direction.
+                $ntMulti = count(explode(' ', $nt)) >= 2;
+                $phrase = (count(explode(' ', $nb)) >= 2 && count($nbTokens) >= 1
+                            && (str_contains($nt, $nb) || ($ntMulti && str_contains($nb, $nt))))
+                       || ($nc !== '' && count(explode(' ', $nc)) >= 2 && count($ncTokens) >= 1
+                            && (str_contains($nt, $nc) || ($ntMulti && str_contains($nc, $nt))));
+                // The context lane still needs the TITLE to carry a
+                // distinctive brand word that is not itself the industry
+                // word. "A1 Pump" and "LEO Pump BD" share only "pump",
+                // which is the product, not the brand -- and LEO is a
+                // different manufacturer. Industry + Bangladesh proves
+                // the right market, never the right company.
+                $distinct = false;
+                foreach (array_merge($nbTokens, $ncTokens) as $tok) {
+                    if (mb_strlen($tok) >= 2 && !in_array($tok, $industryWords, true)
+                        && preg_match('/' . preg_quote($tok, '/') . '/u', $nt)) {
+                        $distinct = true; break;
+                    }
+                }
+                if ($want === 'context' && $distinct) {
+                    $blurb .= ' ' . $channelPage($cand['channel_id']);
+                }
+                $ctx    = $distinct && $hasIndustry($blurb, $industryWords) && $hasBangladesh($blurb);
+                $ok = $want === 'phrase' ? $phrase : $ctx;
+                if (!$ok) {
+                    if ($want === 'context' && !$phrase) {
+                        $why = sprintf('"%s" matches the name but its page says nothing about '
+                            . 'this industry in Bangladesh', $cand['title']);
+                    }
+                    continue;
+                }
+
+                $c = $yt->confirm($cand['channel_id']);
+                if (!$c['ok']) { $why = $c['error']; continue; }
+                // The feed's own title is authoritative; re-check it.
+                $m2 = YouTubeFeedCollector::nameMatches($brand, $c['title'] ?: $cand['title']);
+                if (!$m2['ok']) { $why = $m2['reason']; continue; }
+                $picked = $c;
+                $lane = $want;
+                break 2;
+            }
+        }
+
+        if ($picked === null) {
+            $skipped++;
+            $say(sprintf('  -    %-28s not linked%s', $brand,
+                $why !== '' ? ' -- ' . mb_substr($why, 0, 90) : ' -- nothing matched'));
+            continue;
+        }
+
+        $say(sprintf('  %s %-28s -> %s  (%s) [%s]', $dry ? 'DRY ' : 'LINK', $brand,
+            $picked['channel_id'], $picked['title'], $lane));
+        if ($dry) { $linked++; continue; }
+
+        BrandRegistry::setHandle((int)$row['channel_id'], $picked['title'] ?: (string)$row['slug'],
+            $picked['channel_id'], 'https://www.youtube.com/channel/' . $picked['channel_id'],
+            'PUBLIC_API', false, null);
+        try {
+            $n = $yt->readFeed($picked['channel_id'], (int)$row['channel_id'], (int)$row['brand_id'], 365);
+            $say("       pulled $n video(s)");
+        } catch (Throwable $e) {
+            $say('       pull deferred: ' . $e->getMessage());
+        }
+        $linked++;
+    }
+    $say(sprintf('%d linked, %d left blind', $linked, $skipped));
+    exit(0);
+}
+
 /* ---------------- --subs ---------------- */
 if (isset($opt['subs'])) {
     foreach (Db::rows(

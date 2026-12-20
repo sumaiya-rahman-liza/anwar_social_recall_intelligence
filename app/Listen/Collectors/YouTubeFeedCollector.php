@@ -273,6 +273,72 @@ final class YouTubeFeedCollector extends Collector
     }
 
     /**
+     * Find channels by name, without an API key.
+     *
+     * The search results page carries the same ytInitialData JSON the
+     * channel page does, and resolve() already reads channel ids out of
+     * that markup -- this is the identical trick pointed at search. The
+     * `sp` parameter is YouTube's own "channels only" filter, so video
+     * and playlist noise never reaches the parser.
+     *
+     * This is what replaces the Data API's search.list for discovery.
+     * That call costs 100 quota units of a 10,000/day allowance; this
+     * page costs nothing, which is why all 34 blind channels can be
+     * attempted in one run instead of being rationed.
+     *
+     * Candidates are CANDIDATES. Nothing returned here may be linked
+     * until nameMatches() accepts the title and confirm() has fetched
+     * the channel's own feed -- the same two gates a hand-typed handle
+     * passes through. A search result that skipped them would relink
+     * the @BSRM/"Brahian Roman" accident at scale.
+     *
+     * @return array<array{channel_id:string, title:string}>
+     */
+    public function searchChannels(string $query, int $limit = 8): array
+    {
+        $q = trim($query);
+        if ($q === '') return [];
+
+        $r = Http::get('https://www.youtube.com/results?search_query=' . rawurlencode($q)
+            . '&sp=EgIQAg%253D%253D', ['Accept: text/html', 'Accept-Language: en']);
+        $this->apiCalls++;
+        if ($r['status'] !== 200 || $r['body'] === '') return [];
+
+        // One chunk per channelRenderer block, in the order YouTube
+        // ranked them. Chunking first keeps a block's title and
+        // description from pairing with a neighbour's channel id.
+        $chunks = explode('"channelRenderer":', $r['body']);
+        array_shift($chunks);
+
+        $out = [];
+        $seen = [];
+        $str = static fn(string $js): string => (string)(json_decode('"' . $js . '"') ?? $js);
+        foreach ($chunks as $chunk) {
+            $chunk = substr($chunk, 0, 6000);
+            if (!preg_match('/^\{"channelId":"(UC[\w-]{20,})"/', $chunk, $id)) continue;
+            if (isset($seen[$id[1]])) continue;
+            $seen[$id[1]] = true;
+
+            $title = preg_match('/"title":\{"simpleText":"((?:[^"\\\\]|\\\\.)*)"/', $chunk, $t)
+                ? $str($t[1]) : '';
+
+            // The snippet is the channel's own description, and it is
+            // the only context the results page offers. --find uses it
+            // to tell Shah Cement from a namesake vlogger, so it is
+            // kept even though resolve() never needed it.
+            $desc = '';
+            if (preg_match('/"descriptionSnippet":\{"runs":\[(.*?)\]\}/s', $chunk, $d)) {
+                preg_match_all('/"text":"((?:[^"\\\\]|\\\\.)*)"/', $d[1], $runs);
+                $desc = implode('', array_map($str, $runs[1]));
+            }
+
+            $out[] = ['channel_id' => $id[1], 'title' => $title, 'desc' => $desc];
+            if (count($out) >= $limit) break;
+        }
+        return $out;
+    }
+
+    /**
      * Does the channel YouTube returned plausibly belong to this brand?
      *
      * Resolving "@BSRM" returns a channel called **Brahian Roman** —
@@ -345,8 +411,11 @@ final class YouTubeFeedCollector extends Collector
           . 'it is this brand" to link it anyway.', $channelTitle, $brand)];
     }
 
-    /** Prove the id by fetching its feed and reading the channel name. */
-    private function confirm(string $channelId): array
+    /** Prove the id by fetching its feed and reading the channel name.
+     * Public because --find runs search candidates through the same
+     * proof a hand-typed handle gets; a second spelling of this check
+     * would drift from the first. */
+    public function confirm(string $channelId): array
     {
         $r = Http::get(self::FEED . '?channel_id=' . rawurlencode($channelId));
         $this->apiCalls++;

@@ -37,6 +37,8 @@ shell_head('Community', 'community.php', ['Intelligence']);
   and homeowner groups. These are the rooms worth being in.
 </p>
 
+<?php oursStrip(Insights::oursVsRivals($f)); ?>
+
 <?php filterBar($f); ?>
 <?php emptyHint($f, 'mentions', (int)$now['mentions']); ?>
 <?php demoBanner($demoN, $f); ?>

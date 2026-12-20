@@ -38,6 +38,8 @@ shell_head('Mentions', 'mentions.php', ['Monitor']);
   Everything said about the brands we track, where it was said, and what it was about.
 </p>
 
+<?php oursStrip(Insights::oursVsRivals($f)); ?>
+
 <?php filterBar($f); ?>
 <?php
 $fAll = $f; $fAll['verified'] = false;
