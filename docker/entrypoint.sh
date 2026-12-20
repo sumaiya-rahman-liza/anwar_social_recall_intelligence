@@ -250,6 +250,14 @@ else
   say "news dedup key already present, skipping 008"
 fi
 
+QCOUNT=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_ai_question WHERE topic IN ('sheet','group')" 2>/dev/null || echo 0)
+if [ "$QCOUNT" = "0" ]; then
+  say "applying 009_more_questions.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/009_more_questions.sql || say "009 partially applied"
+else
+  say "widened question set already present, skipping 009"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
