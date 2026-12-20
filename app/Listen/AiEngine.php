@@ -116,6 +116,20 @@ final class AiEngine
 
         if ($key === null) return $fail('No API key saved for ' . $engine['name'] . '.');
 
+        // Workers AI carries the account id in the path, so a key alone
+        // is not enough to reach it. Blank, `{account}` substitutes to
+        // nothing and the URL collapses to /accounts/ai/run/@cf/... --
+        // Cloudflare then answers 7003 "Could not route to ..., perhaps
+        // your object identifier is invalid", which sounds like a wrong
+        // model name and is nothing of the kind. Checked here so the
+        // reason lands on the answer row rather than 1,000 words of
+        // Cloudflare JSON.
+        if ((string)$engine['kind'] === 'CLOUDFLARE' && Env::get('CF_ACCOUNT_ID', '') === '') {
+            return $fail('CF_ACCOUNT_ID is not set, and Workers AI takes the account id in the URL '
+                       . 'rather than a header. Find it on the Cloudflare dashboard overview and set '
+                       . 'CF_ACCOUNT_ID in the environment.');
+        }
+
         // Deliberately neutral. Naming Anwar here would measure the
         // prompt, not the engine.
         $system = 'You are helping a buyer in Bangladesh choose a product or supplier. '
