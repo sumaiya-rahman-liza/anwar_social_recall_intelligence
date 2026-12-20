@@ -254,7 +254,21 @@ function unitSlider(): void
     if (count($units) < 1) return;
     $cur = Unit::id();
     $nb  = Unit::neighbours();
+    // Come back to the same screen -- but NOT to the same row.
+    //
+    // Filters (dates, platform, sentiment) should survive a unit switch;
+    // the id of one stored row must not, because that row belongs to the
+    // unit you are leaving. Carrying `?audit=9` from Ispat into Cement
+    // asked Cement's screen to render Ispat's audit, and the id in the
+    // URL then made the wrong data look deliberate. `aiAudit()` refuses
+    // an out-of-unit id as well -- this just stops the URL lying about
+    // what is on screen.
     $back = $_SERVER['REQUEST_URI'] ?? 'index.php';
+    if (($qpos = strpos($back, '?')) !== false) {
+        parse_str(substr($back, $qpos + 1), $params);
+        foreach (['audit', 'a', 'brand', 'id', 'alert', 'brief'] as $rowKey) unset($params[$rowKey]);
+        $back = substr($back, 0, $qpos) . ($params ? '?' . http_build_query($params) : '');
+    }
     $q = static fn($id) => 'unit.php?u=' . (int)$id . '&next=' . rawurlencode($back);
     ?>
     <div class="units" role="group" aria-label="Business unit">

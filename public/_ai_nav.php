@@ -10,15 +10,31 @@ declare(strict_types=1);
  * switched on at all.
  */
 
-/** The audit being viewed: ?audit=N, else the latest for this unit. */
+/**
+ * The audit being viewed: ?audit=N, else the latest for this unit.
+ *
+ * THE AUDIT ID IS SCOPED TO THE UNIT, for the same reason `Unit::set()`
+ * refuses a unit outside the signer's scope: an id in a query string is
+ * not a permission.
+ *
+ * It is also what makes the slider honest. `unitSlider()` sends you back
+ * to the URL you were on, query string and all, so sliding from Ispat to
+ * Cement on `ai-competitors.php?audit=9` used to re-render audit 9 --
+ * Ispat's -- under the heading "Anwar Cement", with AKS rebar sitting in
+ * a cement table. Every AI screen looked frozen on whichever unit ran the
+ * most recent audit. An out-of-unit id now falls back to this unit's own
+ * latest audit rather than being honoured.
+ */
 function aiAudit(): ?array
 {
+    $unit = Unit::id();
     $id = (int)($_GET['audit'] ?? 0);
     if ($id > 0) {
         $a = Db::row("SELECT * FROM sl_ai_audit WHERE id = ?", [$id]);
-        if ($a) return $a;
+        // sbu_id NULL is a group-wide audit and belongs to every unit.
+        if ($a && ($unit <= 0 || $a['sbu_id'] === null || (int)$a['sbu_id'] === $unit)) return $a;
     }
-    return AiRecall::latestAudit(Unit::id() ?: null);
+    return AiRecall::latestAudit($unit ?: null);
 }
 
 /** Tabs across the top of every AI screen, plus the run button. */
