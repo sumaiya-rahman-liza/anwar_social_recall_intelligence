@@ -121,22 +121,30 @@ if ($mkt === null) {
     exit;
 }
 
+// sl_* tables live in the portal's own database; everything else
+// (users/sbu/roles/divisions/dm_*) in the aop_mkt stand-in.
+$portal = Db::pdo();
+
 $applied = 0;
 $byTable = [];
 try {
+    $portal->beginTransaction();
     $mkt->beginTransaction();
     foreach ($stmts as [$tbl, $stmt]) {
-        $n = $mkt->exec($stmt);
+        $conn = str_starts_with($tbl, 'sl_') ? $portal : $mkt;
+        $n = $conn->exec($stmt);
         if ($n === false) {
-            $err = implode(' ', $mkt->errorInfo());
+            $err = implode(' ', $conn->errorInfo());
             throw new RuntimeException("{$tbl}: {$err}");
         }
         $applied += $n;
         $byTable[$tbl] = ($byTable[$tbl] ?? 0) + $n;
     }
+    $portal->commit();
     $mkt->commit();
 } catch (Throwable $e) {
-    $mkt->rollBack();
+    if ($portal->inTransaction()) $portal->rollBack();
+    if ($mkt->inTransaction()) $mkt->rollBack();
     http_response_code(500);
     echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
     exit;
