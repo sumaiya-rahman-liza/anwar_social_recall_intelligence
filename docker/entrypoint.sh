@@ -41,6 +41,40 @@ mysql_do() {
         -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$@"
 }
 
+# ---------- SL_KEY must outlive the container ----------
+#
+# This has to be settled BEFORE .env is written, because .env is the
+# one place it was being kept and .env does not survive a redeploy.
+#
+# /var/www/html/.env sits in the image layer. storage/ is the only
+# named volume. So every redeploy produced a container with no .env,
+# generated a fresh random SL_KEY, and orphaned every API key sealed
+# under the old one -- while those keys sat in the database, which IS
+# persistent, still marked ACTIVE. The portal then reported "3 engines
+# ready" and failed every call with "No API key saved", which is how
+# an AI Recall audit came to make 132 calls and collect nothing.
+#
+# The volume is the right home for it. An SL_KEY supplied by the
+# environment still wins, and is still the better practice -- but
+# forgetting to set one must not silently destroy credentials.
+SL_KEY_FILE=/var/www/html/storage/keys/sl_key
+mkdir -p "$(dirname "$SL_KEY_FILE")"
+
+if [ -z "${SL_KEY:-}" ] && [ -s "$SL_KEY_FILE" ]; then
+  SL_KEY="$(cat "$SL_KEY_FILE")"
+  say "reusing SL_KEY from the storage volume"
+fi
+if [ -z "${SL_KEY:-}" ]; then
+  SL_KEY="$(php -r 'echo bin2hex(random_bytes(32));')"
+  say "generated SL_KEY (set it in the environment to be certain of it)"
+fi
+if [ ! -s "$SL_KEY_FILE" ] || [ "$(cat "$SL_KEY_FILE")" != "$SL_KEY" ]; then
+  printf '%s' "$SL_KEY" > "$SL_KEY_FILE"
+  chown www-data:www-data "$SL_KEY_FILE" 2>/dev/null || true
+  chmod 600 "$SL_KEY_FILE" 2>/dev/null || true
+fi
+export SL_KEY
+
 # ---------- write .env from the environment ----------
 # Dokploy supplies configuration as environment variables; the app
 # reads a .env file. This bridges the two rather than teaching the
@@ -79,13 +113,17 @@ EOF
   chmod 640 /var/www/html/.env
 fi
 
-# A generated SL_KEY that lives only in storage/ is lost on the next
-# deploy, and every sealed API key with it. Generate it once, here,
-# and write it into .env so it survives.
-if ! grep -q '^SL_KEY=.\+' /var/www/html/.env; then
-  KEY="$(php -r 'echo bin2hex(random_bytes(32));')"
-  sed -i "s|^SL_KEY=.*|SL_KEY=${KEY}|" /var/www/html/.env
-  say "generated SL_KEY"
+# Put the resolved SL_KEY into .env, whichever of the three sources it
+# came from. Not generated here any more: .env may already exist from a
+# previous boot of this same container, and minting a second key at this
+# point is what orphaned the first one's ciphertext.
+if ! grep -q "^SL_KEY=${SL_KEY}$" /var/www/html/.env; then
+  if grep -q '^SL_KEY=' /var/www/html/.env; then
+    sed -i "s|^SL_KEY=.*|SL_KEY=${SL_KEY}|" /var/www/html/.env
+  else
+    echo "SL_KEY=${SL_KEY}" >> /var/www/html/.env
+  fi
+  say "wrote SL_KEY into .env"
 fi
 
 # ---------- wait for MySQL ----------
