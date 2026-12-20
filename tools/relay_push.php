@@ -45,6 +45,7 @@ $pass = (string)($opt['dbpass'] ?? getenv('DB_PASS') ?: '');
 try {
     $pdo = new PDO("mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4",
         $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 15]);
+    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 } catch (Throwable $e) {
     fwrite(STDERR, "local DB unreachable: " . $e->getMessage() . "\n");
     exit(1);
