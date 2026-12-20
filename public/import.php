@@ -92,7 +92,7 @@ foreach (preg_split('/;\s*\r?\n/', $sql) as $part) {
         continue;
     }
 
-    if (preg_match('/^(?:INSERT\s+(?:IGNORE\s+)?|REPLACE)\s+INTO\s+`?([a-z_]+)`?/i', $part, $m)) {
+    if (preg_match('/^(?:INSERT(?:\s+IGNORE)?\s+INTO|REPLACE\s+INTO)\s+`?([a-z_]+)`?/i', $part, $m)) {
         $tbl = strtolower($m[1]);
         if (!isset($whitelist[$tbl])) {
             http_response_code(400);
