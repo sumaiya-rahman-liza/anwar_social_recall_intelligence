@@ -98,11 +98,8 @@ final class AiRecall
 
                 $r = AiEngine::ask($e, (string)$q['text']);
 
-                if (!$r['ok'] && self::isQuotaError($r['error'])) {
-                    $spent[(string)$e['code']] = true;
-                    $out['errors'][] = $e['name'] . ' was dropped for the rest of this audit: '
-                                     . $r['error'];
-                }
+                $dropped = !$r['ok'] && self::isQuotaError($r['error']);
+                if ($dropped) $spent[(string)$e['code']] = true;
 
                 Db::run("INSERT INTO sl_ai_answer
                            (audit_id, question_id, engine, body, ok, error, latency_ms, tokens_in, tokens_out)
@@ -113,7 +110,13 @@ final class AiRecall
                 $answerId = (int)Db::pdo()->lastInsertId();
 
                 if (!$r['ok']) {
-                    $out['errors'][] = $e['name'] . ': ' . $r['error'];
+                    // One line per failure, and one only. Saying both
+                    // "dropped for the rest of this audit" and the bare
+                    // error printed the same 400-word Gemini quota
+                    // message twice per unit, eight times in a run.
+                    $out['errors'][] = $dropped
+                        ? $e['name'] . ' was dropped for the rest of this audit: ' . $r['error']
+                        : $e['name'] . ': ' . $r['error'];
                     continue;
                 }
 
@@ -708,28 +711,86 @@ final class AiRecall
         return array_slice($out, 0, $limit);
     }
 
-    /** Headline figures for the Visibility screen. */
+    /**
+     * Headline figures for the Visibility screen.
+     *
+     * "OURS" IS THE BRAND SET, NOT THE BEST BRAND
+     * -------------------------------------------
+     * This used to take the first is_ours row off the leaderboard --
+     * which is sorted by answers_named -- and call that figure "Our
+     * visibility". A unit has several own brands, so that reported
+     * whichever one happened to score highest, as though it were the
+     * unit's.
+     *
+     * On A1 Polymer's audit it was worse than imprecise. A1 Polymer was
+     * never named; Anwar Ispat was, twice, because it competes in one
+     * of Polymer's markets. So the Polymer screen's headline read 7.7%
+     * and that 7.7% was Anwar Ispat's -- another unit's brand, in the
+     * one number a reader takes away.
+     *
+     * It also disagreed with the Audits screen, which plots the stored
+     * audit figure: 11.54% against 7.7% for the same audit, both
+     * labelled visibility. Two numbers for one word is the specific
+     * failure this codebase treats as worse than showing neither.
+     *
+     * Visibility is now the share of answers that named ANY of our
+     * brands -- the same definition runAudit() stores, so the headline
+     * and the trend line agree -- and the stance counts are summed
+     * across our brands rather than taken from one of them.
+     *
+     * `rank` stays our best-placed brand's standing, which is what a
+     * rank can mean for a set, and `top_brand` names it so the screen
+     * can say which brand that is instead of implying it is all of us.
+     */
     public static function summary(int $auditId): array
     {
         $a = Db::row("SELECT * FROM sl_ai_audit WHERE id = ?", [$auditId]) ?: [];
         $board = self::leaderboard($auditId);
 
-        $ours = null; $rank = 0;
-        foreach ($board as $i => $r) if ((int)$r['is_ours'] === 1) { $ours = $r; $rank = $i + 1; break; }
+        $best = null; $rank = 0;
+        $recommended = 0; $listed = 0; $warned = 0;
+        foreach ($board as $i => $r) {
+            if ((int)$r['is_ours'] !== 1) continue;
+            if ($best === null) { $best = $r; $rank = $i + 1; }
+            $recommended += (int)$r['recommended'];
+            $listed      += (int)$r['listed'];
+            $warned      += (int)$r['warned'];
+        }
+
+        // The audit's own figure: answers naming any of our brands over
+        // answers that came back at all. Recomputed rather than read off
+        // sl_ai_audit so it is still right for an audit written before
+        // the column existed, and for one still running.
+        $v = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
+                        FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]) ?: [];
+        $visibility = (int)($v['total'] ?? 0) > 0
+            ? round(100 * (int)($v['ours'] ?? 0) / (int)$v['total'], 1) : 0.0;
+
+        // Win rate over the same set: of the answers that named us, how
+        // many recommended us. Counted on answers, not on brand rows, so
+        // one answer naming two of our brands is one answer.
+        $named = (int)($v['ours'] ?? 0);
+        $won = (int)Db::one("SELECT COUNT(DISTINCT m.answer_id)
+                               FROM sl_ai_brand_mention m
+                              WHERE m.audit_id = ? AND m.is_ours = 1
+                                AND m.stance = 'RECOMMENDED'", [$auditId], 0);
 
         $cit = Db::row("SELECT COUNT(*) total, SUM(owner='OURS') ours
                           FROM sl_ai_citation WHERE audit_id = ?", [$auditId]) ?: [];
 
         return [
             'audit'       => $a,
-            'visibility'  => $ours['visibility'] ?? 0.0,
+            'visibility'  => $visibility,
+            'answers'     => (int)($v['total'] ?? 0),
+            'named'       => $named,
             'rank'        => $rank,
             'brands'      => count($board),
-            'recommended' => (int)($ours['recommended'] ?? 0),
-            'listed'      => (int)($ours['listed'] ?? 0),
-            'warned'      => (int)($ours['warned'] ?? 0),
-            'avg_pos'     => $ours['avg_position'] ?? null,
-            'win_rate'    => $ours['win_rate'] ?? 0.0,
+            'top_brand'   => $best['brand_name'] ?? null,
+            'recommended' => $recommended,
+            'listed'      => $listed,
+            'warned'      => $warned,
+            'avg_pos'     => $best['avg_position'] ?? null,
+            'win_rate'    => $named > 0 ? round(100 * $won / $named, 1) : 0.0,
             'leader'      => $board[0] ?? null,
             'cit_total'   => (int)($cit['total'] ?? 0),
             'cit_ours'    => (int)($cit['ours'] ?? 0),
