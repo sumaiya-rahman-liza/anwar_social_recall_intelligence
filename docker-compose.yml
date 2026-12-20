@@ -62,6 +62,15 @@ services:
       SYNC_ON_PAGELOAD: ${SYNC_ON_PAGELOAD:-true}
       API_TOKEN: ${API_TOKEN:-}
       SL_KEY: ${SL_KEY:-}
+
+      # AI Recall engines. The adapters read AI_KEY_<CODE> and
+      # CF_ACCOUNT_ID (Cloudflare Workers AI takes the account id in
+      # the URL). Env::get falls back to the process environment, and
+      # the entrypoint also writes them into .env.
+      AI_KEY_DEEPSEEK: ${AI_KEY_DEEPSEEK:-}
+      AI_KEY_GEMINI: ${AI_KEY_GEMINI:-}
+      AI_KEY_CLOUDFLARE: ${AI_KEY_CLOUDFLARE:-}
+      CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
     volumes:
       - app_storage:/var/www/html/storage
     ports:
