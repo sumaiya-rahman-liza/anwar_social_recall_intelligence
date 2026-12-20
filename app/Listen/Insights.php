@@ -31,7 +31,7 @@ final class Insights
         // Default window is 30 days. Every headline on every screen is
         // compared against the 30 days before it, so the default has to
         // be short enough that a comparable previous window actually
-        // has data in it — a 70-day default against a 70-day history
+        // has data in it â€” a 70-day default against a 70-day history
         // makes every "change" column read as a dash.
         $to   = isset($q['to'])   && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$q['to'])   ? (string)$q['to']   : date('Y-m-d');
         $from = isset($q['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$q['from']) ? (string)$q['from'] : date('Y-m-d', strtotime('-29 days', strtotime($to)));
@@ -49,7 +49,7 @@ final class Insights
             'from'      => $from,
             'to'        => $to,
             'sbu'       => $sbuScope,
-            // The active business unit. Not a filter the reader sets —
+            // The active business unit. Not a filter the reader sets â€”
             // the session always has one, and every query is scoped by
             // it. "Cement shows cement" has to be structural, because
             // a comparison across units is not merely cluttered, it is
@@ -58,7 +58,7 @@ final class Insights
             // Only count mentions we can link to a live post.
             //
             // The default is conditional on purpose. Once any verified
-            // data exists, Evidence mode is ON — what a screen shows is
+            // data exists, Evidence mode is ON â€” what a screen shows is
             // then, by default, what a sceptic could open. Before that
             // it would hide everything and leave a new install looking
             // broken, so it starts off and the demo banner explains
@@ -82,7 +82,7 @@ final class Insights
      * Unit-aware, and that is the whole point. An earlier version
      * asked the question globally, so the moment one channel anywhere
      * in the group was linked, Evidence mode switched on for every
-     * unit — and the three units with no linked channel yet went
+     * unit â€” and the three units with no linked channel yet went
      * completely blank. Every chart empty, with a toggle nobody would
      * think to look for.
      *
@@ -270,7 +270,7 @@ final class Insights
      *
      * Without this a quiet week draws as a straight line between the
      * days either side of it, which reads as steady activity rather
-     * than as no activity — the opposite of the truth.
+     * than as no activity â€” the opposite of the truth.
      */
     private static function padDays(array $rows, array $f): array
     {
@@ -383,7 +383,7 @@ final class Insights
                     $all  += $totals[$k] ?? 0;
                 }
                 // Null, not zero, when nobody in the market posted at
-                // all — a 0% share of nothing is not a fact about us.
+                // all â€” a 0% share of nothing is not a fact about us.
                 $pts[] = $all > 0 ? round(100 * $mine / $all, 1) : null;
             }
             $series[] = [
@@ -397,7 +397,7 @@ final class Insights
     }
 
     /* ============================================================
-       COMMUNITY · INFLUENCERS · MEDIA
+       COMMUNITY Â· INFLUENCERS Â· MEDIA
        ============================================================ */
 
     public static function communities(array $f, int $limit = 8): array
@@ -455,7 +455,7 @@ final class Insights
 
         $unit = (int)($f['unit'] ?? 0);
         if ($unit > 0) {
-            $sql .= " AND (s.brand_id IS NULL OR EXISTS (
+            $sql .= " AND (s.brand_id IS NOT NULL AND EXISTS (
                             SELECT 1 FROM sl_brand b2
                              WHERE b2.id = s.brand_id
                                AND (b2.sbu_id = ? OR EXISTS (
@@ -545,8 +545,8 @@ final class Insights
             'the','and','for','are','but','not','you','all','can','her','was','one','our','out','has','have',
             'with','this','that','from','they','will','what','when','your','there','their','would','about',
             'which','been','into','than','them','some','more','very','just','like','also','only','please',
-            'এই','সেই','করে','হবে','হয়','আর','এর','কি','কী','না','তো','আমি','আমার','আপনি','আপনার','থেকে',
-            'জন্য','সাথে','করা','যায়','এবং','কিন্তু','ভাই','একটা','একটি','অনেক','কোন','কোনো','বা','যে',
+            'à¦à¦‡','à¦¸à§‡à¦‡','à¦•à¦°à§‡','à¦¹à¦¬à§‡','à¦¹à¦¯à¦¼','à¦†à¦°','à¦à¦°','à¦•à¦¿','à¦•à§€','à¦¨à¦¾','à¦¤à§‹','à¦†à¦®à¦¿','à¦†à¦®à¦¾à¦°','à¦†à¦ªà¦¨à¦¿','à¦†à¦ªà¦¨à¦¾à¦°','à¦¥à§‡à¦•à§‡',
+            'à¦œà¦¨à§à¦¯','à¦¸à¦¾à¦¥à§‡','à¦•à¦°à¦¾','à¦¯à¦¾à¦¯à¦¼','à¦à¦¬à¦‚','à¦•à¦¿à¦¨à§à¦¤à§','à¦­à¦¾à¦‡','à¦à¦•à¦Ÿà¦¾','à¦à¦•à¦Ÿà¦¿','à¦…à¦¨à§‡à¦•','à¦•à§‹à¦¨','à¦•à§‹à¦¨à§‹','à¦¬à¦¾','à¦¯à§‡',
         ];
 
         $tally = [];
@@ -624,7 +624,7 @@ final class Insights
                 'y' => (float)$r['eng'],
                 'r' => (float)$r['n'],
                 'series' => $index[(string)$r['topic_code']],
-                'name' => $name . ' · ' . date('M j', strtotime((string)$r['d'])) . ' · '
+                'name' => $name . ' Â· ' . date('M j', strtotime((string)$r['d'])) . ' Â· '
                         . Chart::n($r['eng']) . ' engagement across ' . (int)$r['n'] . ' mention(s)',
             ];
             if ($biggest === null || (float)$r['eng'] > $biggest['eng']) {
@@ -671,7 +671,7 @@ final class Insights
         //
         // It used to be prose asserting that Thursday evening carried
         // this market and Friday morning was dead. That is true of
-        // Bangladeshi construction in general, but it was hardcoded —
+        // Bangladeshi construction in general, but it was hardcoded â€”
         // so when the data said Friday noon, the chart and the caption
         // beside it disagreed on screen. A caption that can contradict
         // its own chart is worse than no caption.
@@ -684,7 +684,7 @@ final class Insights
 
         return [
             'grid' => $grid,
-            'peak_label' => $peak['d'] === null ? '—' : $names[$peak['d']] . ' ' . $hr((int)$peak['h']),
+            'peak_label' => $peak['d'] === null ? 'â€”' : $names[$peak['d']] . ' ' . $hr((int)$peak['h']),
             'peak_value' => $peak['v'],
             'best_day' => $names[$bestDay],
             'best_day_pct' => round(100 * $byDay[$bestDay] / $totAll, 0),

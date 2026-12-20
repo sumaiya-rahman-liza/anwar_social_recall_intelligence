@@ -241,6 +241,14 @@ else
   say "integrity constraints already present, skipping 007"
 fi
 
+HAS_NEWS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='${DB_NAME}' AND index_name='uq_story'" 2>/dev/null || echo 0)
+if [ "$HAS_NEWS" = "0" ]; then
+  say "applying 008_news_dedup.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/008_news_dedup.sql || say "008 partially applied"
+else
+  say "news dedup key already present, skipping 008"
+fi
+
 # ---------- demo data ----------
 MENTIONS=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_mention" 2>/dev/null || echo 0)
 if [ "$SEED_DEMO" = "true" ] && [ "$MENTIONS" = "0" ]; then

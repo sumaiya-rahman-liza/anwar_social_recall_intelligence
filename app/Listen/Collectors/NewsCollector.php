@@ -125,8 +125,27 @@ final class NewsCollector extends Collector
         $company = trim($company);
         if ($company !== '' && self::isAmbiguousName($brand)) $term = $company;
 
-        $q = '"' . $term . '" Bangladesh';
+        $n = 0;
+        foreach (['"' . $term . '" Bangladesh', '"' . $term . '"'] as $q) {
+            $got = $this->searchQuery($q, $brand, $brandId, $days);
+            $n += $got;
+            if ($got > 0) break;
+        }
+        return $n;
+    }
 
+    /**
+     * One query against the feed.
+     *
+     * The bare-name query exists because the Bangladesh-pinned one
+     * misses the commonest kind of trade press: "BSRM okays 55pc cash
+     * dividend" never names the country. It is domestic by virtue of
+     * its outlet, which is exactly what isRelevant() checks, so the
+     * fallback can only let through stories that already pass the
+     * Bangladesh gate.
+     */
+    private function searchQuery(string $q, string $brand, int $brandId, int $days): int
+    {
         $url = Http::url(self::FEED, ['q' => $q, 'hl' => 'en-BD', 'gl' => 'BD', 'ceid' => 'BD:en']);
         $r = Http::get($url, ['Accept: application/rss+xml, application/xml, text/xml']);
         $this->apiCalls++;
@@ -154,12 +173,32 @@ final class NewsCollector extends Collector
             if ($title === '' || $link === '' || !$when || $when < $cutoff) continue;
 
             // Google formats the title as "Headline - Outlet Name".
+            //
+            // The suffix was only stripped when <source> was ABSENT, and
+            // it almost never is -- so nearly every stored headline kept
+            // "- New Age BD" or "- The Business Standard" on the end.
+            // That is not cosmetic: isRelevant() then reads the outlet
+            // name as part of the story, and "New Age BD" satisfies the
+            // Bangladesh test on `bd\b` no matter what the headline is
+            // about. "RFL launches eco-friendly kitchen sink - New Age
+            // BD" passed as domestic pipe-market coverage on the strength
+            // of the two letters at the end of the outlet's name.
+            //
+            // So take the outlet from <source> when it is there, and
+            // strip the suffix either way.
             $outlet = trim((string)($item->source ?? ''));
-            if ($outlet === '' && preg_match('/^(.*)\s+-\s+([^-]{2,60})$/u', $title, $mm)) {
-                $title  = trim($mm[1]);
-                $outlet = trim($mm[2]);
+            if (preg_match('/^(.*?)\s+[-–—]\s+([^-–—]{2,60})$/u', $title, $mm)) {
+                $tail = trim($mm[2]);
+                // Only a genuine outlet suffix, not a hyphenated headline:
+                // it has to be what <source> said, or there has to be no
+                // <source> to contradict it.
+                if ($outlet === '' || mb_strtolower($tail) === mb_strtolower($outlet)) {
+                    $title = trim($mm[1]);
+                    if ($outlet === '') $outlet = $tail;
+                }
             }
             if ($outlet === '') $outlet = 'Unknown outlet';
+            if ($title === '') continue;
 
             if (!self::isRelevant($title, $brand, $outlet)) continue;
 
