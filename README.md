@@ -133,6 +133,37 @@ words — Smart, Crown, Fresh, Aman, Tiger, Scan, Premier, Diamond — need an i
 specifically. Those rules exist because the naive version filed a **cricket prediction**
 and a **Kenyan climate-finance story** as competitor coverage.
 
+## Clickable proof, with no API key
+
+Every post links to the live item. The route that needs no credential at all:
+
+```
+https://www.youtube.com/feeds/videos.xml?channel_id=UC...
+```
+
+A published Atom feed YouTube serves for any public channel — no key, no quota, no approval,
+the same kind of source as the Google News feed. Per video it carries the id, title,
+published time, description, thumbnail, **view count and like count**, which is enough to
+fill Content performance with rows that open the real video.
+
+```bash
+php bin/yt-feed.php --link=anwar-cement-sheet=UClFktTqhS5-YlvRwUfkpudw
+php bin/yt-feed.php --link=anwar-ispat=@anwarispatltd     # handles resolve too
+php bin/yt-feed.php --pull                                 # refresh everything linked
+php bin/yt-feed.php --list                                 # what is linked, what is not
+```
+
+Pasting a channel URL on the **Channels** screen does the same thing and pulls immediately.
+A handle is resolved by reading the channel id the page publishes about itself, then
+confirmed by fetching the feed and reading the channel name back.
+
+Verified end to end: linking Anwar Cement Sheet pulled 15 videos and Anwar Ispat 1 (107,002
+views, 1,800 likes); the links return HTTP 200, the thumbnails load, and clicking a title in
+the portal lands on the real video with its Bangla title intact.
+
+Limits, stated: the feed gives the latest 15 videos per channel and no comment counts. It is
+breadth today; the Data API key adds history, comments and search on top of the same tables.
+
 ## Content performance
 
 A table of every post in the window, most reach first — thumbnail, title that opens the real

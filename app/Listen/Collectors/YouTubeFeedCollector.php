@@ -1,0 +1,315 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Real YouTube posts, with real links, and no API key at all.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * Everything on screen has to be clickable through to the live post,
+ * or nobody can confirm the post exists. The Data API does that, but
+ * it needs a key somebody has to go and create. This does not need
+ * anything:
+ *
+ *     https://www.youtube.com/feeds/videos.xml?channel_id=UC...
+ *
+ * A published Atom feed, served by YouTube for any public channel, no
+ * credential, no quota, no approval. The same kind of thing as the
+ * Google News feed the press collector reads. It carries, per video:
+ *
+ *     yt:videoId, title, published, the watch URL,
+ *     media:description, media:thumbnail,
+ *     media:statistics views, media:starRating count  (= likes)
+ *
+ * which is enough to fill the Content performance table with rows that
+ * open the actual video on YouTube.
+ *
+ * WHAT IT DOES NOT GIVE, AND WHY THAT IS FINE
+ * -------------------------------------------
+ * Only the latest 15 videos per channel, and no comment counts. So it
+ * is breadth, not depth: run it to get every tracked channel's recent
+ * output with working links today, and add the API key later for
+ * history, comments and search. The two write to the same tables and
+ * the API version simply fills in more columns.
+ *
+ * RESOLVING A CHANNEL
+ * -------------------
+ * The feed is keyed on the UC... channel id, and a brand gives you
+ * "youtube.com/@AnwarIspatLtd". `resolve()` fetches that public page
+ * once and reads the channelId the page itself publishes in its own
+ * metadata -- the same lookup a feed reader does when you paste a site
+ * into it. One request per channel, ever, and the id is stored.
+ */
+final class YouTubeFeedCollector extends Collector
+{
+    private const FEED = 'https://www.youtube.com/feeds/videos.xml';
+
+    public function platform(): string { return 'YOUTUBE'; }
+
+    /** Always. That is the entire point of this collector. */
+    public function ready(): bool { return true; }
+
+    public function blockedReason(): string { return ''; }
+
+    /**
+     * Read one channel's feed and write its videos.
+     *
+     * @param array $channel an sl_channel row with external_id set
+     */
+    public function collect(array $channel, int $days = 180): array
+    {
+        $logId = $this->logStart((int)$channel['id']);
+        $cid = trim((string)($channel['external_id'] ?? ''));
+
+        if (!preg_match('/^UC[\w-]{20,}$/', $cid)) {
+            $msg = 'No YouTube channel id on file. Paste the channel URL on the Channels screen '
+                 . 'and it will be resolved automatically.';
+            BrandRegistry::noteSync((int)$channel['id'], false, $msg);
+            $this->logEnd($logId, false, 0, $msg);
+            return ['ok' => false, 'items' => 0, 'error' => $msg];
+        }
+
+        try {
+            $n = $this->readFeed($cid, (int)$channel['id'],
+                    (int)($channel['brand_id'] ?? 0), $days);
+            BrandRegistry::noteSync((int)$channel['id'], true);
+            $this->logEnd($logId, true, $n);
+            return ['ok' => true, 'items' => $n, 'error' => ''];
+        } catch (Throwable $e) {
+            BrandRegistry::noteSync((int)$channel['id'], false, $e->getMessage());
+            $this->logEnd($logId, false, 0, $e->getMessage());
+            return ['ok' => false, 'items' => 0, 'error' => $e->getMessage()];
+        }
+    }
+
+    /** @return int videos written */
+    public function readFeed(string $channelId, int $slChannelId, int $brandId, int $days = 180): int
+    {
+        $r = Http::get(self::FEED . '?channel_id=' . rawurlencode($channelId),
+            ['Accept: application/atom+xml, application/xml, text/xml']);
+        $this->apiCalls++;
+
+        if ($r['status'] !== 200 || $r['body'] === '') {
+            throw new RuntimeException($r['error'] ?: "feed HTTP {$r['status']}"
+                . ' — check the channel id, or the channel may have no public videos.');
+        }
+
+        // LIBXML_NONET, entities off: this is third-party XML.
+        $prev = libxml_use_internal_errors(true);
+        $xml = simplexml_load_string($r['body'], 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        if ($xml === false) throw new RuntimeException('The feed did not parse as XML.');
+
+        $cutoff = strtotime("-$days days");
+        $today  = date('Y-m-d');
+        $n = 0;
+
+        foreach ($xml->entry ?? [] as $entry) {
+            $yt    = $entry->children('http://www.youtube.com/xml/schemas/2015');
+            $media = $entry->children('http://search.yahoo.com/mrss/');
+
+            $vid = trim((string)($yt->videoId ?? ''));
+            $at  = strtotime((string)$entry->published);
+            if ($vid === '' || !$at || $at < $cutoff) continue;
+
+            $title = trim((string)$entry->title);
+            $group = $media->group ?? null;
+            $desc  = $group ? trim((string)$group->description) : '';
+
+            // Shorts and long-form share the /watch?v= form, and it
+            // redirects correctly for both, so one shape of link works
+            // everywhere and keeps the table consistent.
+            $url = 'https://www.youtube.com/watch?v=' . $vid;
+            // Published by YouTube for every public video; no API call.
+            $thumb = 'https://i.ytimg.com/vi/' . $vid . '/hqdefault.jpg';
+
+            $views = null; $likes = null;
+            if ($group && isset($group->community)) {
+                $stats = $group->community->statistics->attributes();
+                if (isset($stats['views'])) $views = (int)$stats['views'];
+                $star = $group->community->starRating->attributes();
+                // starRating/@count is the like count in this feed.
+                if (isset($star['count'])) $likes = (int)$star['count'];
+            }
+
+            $contentId = $this->saveContent($slChannelId, 'YOUTUBE', [
+                'ext_id'       => $vid,
+                'published_at' => date('Y-m-d H:i:s', $at),
+                'kind'         => 'video',
+                'title'        => $title,
+                'body'         => $desc !== '' ? mb_substr($desc, 0, 20000) : null,
+                'permalink'    => $url,
+                'thumb_url'    => $thumb,
+                'lang'         => preg_match('/\p{Bengali}/u', $title . $desc) ? 'bn' : 'en',
+            ]);
+            if (!$contentId) continue;
+
+            $this->saveMetric($contentId, $today, [
+                'views'       => $views,
+                'video_views' => $views,
+                // A published view count IS reach, and it is real --
+                // which is why YouTube is the one platform where a
+                // competitor's reach is measured, not modelled.
+                'est_reach'   => $views,
+                'likes'       => $likes,
+                'comments'    => null,     // the feed does not carry it
+                'engagement'  => $likes,
+            ], 'API');
+
+            // The video is also a mention of the brand, with a
+            // permalink -- so it counts as evidence and can be opened.
+            if ($brandId > 0) {
+                $this->saveAsMention($brandId, $slChannelId, $vid, $title, $desc, $url,
+                    date('Y-m-d H:i:s', $at), $views, $likes,
+                    trim((string)($entry->author->name ?? '')), $channelId);
+            }
+            $n++;
+        }
+        return $n;
+    }
+
+    /** Record the video as a verified mention of the brand. */
+    private function saveAsMention(int $brandId, int $slChannelId, string $vid, string $title,
+                                   string $desc, string $url, string $when,
+                                   ?int $views, ?int $likes, string $author, string $channelId): void
+    {
+        $body = trim($title . "\n" . $desc);
+        $sbu = Db::one("SELECT COALESCE(b.sbu_id, MIN(mk.sbu_id)) FROM sl_brand b
+                          LEFT JOIN sl_brand_market bm ON bm.brand_id = b.id
+                          LEFT JOIN sl_market mk ON mk.id = bm.market_id
+                         WHERE b.id = ? GROUP BY b.id, b.sbu_id", [$brandId]);
+
+        Db::run(
+            "INSERT INTO sl_mention
+               (brand_id, sbu_id, platform, ext_id, found_at, said_at, author, author_handle,
+                body, url, parent_url, parent_title, sentiment, tag, topic_code, intent_code,
+                lang, likes, engagement, est_reach, is_seeded, is_demo, risk, evidence,
+                source_kind, collected_run)
+             VALUES (?,?, 'YOUTUBE', ?, NOW(), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,'LOW','VERIFIED','YT_FEED',?)
+             ON DUPLICATE KEY UPDATE
+               body = VALUES(body), url = VALUES(url), likes = VALUES(likes),
+               engagement = VALUES(engagement), est_reach = VALUES(est_reach),
+               evidence = 'VERIFIED'",
+            [
+                $brandId, $sbu === false ? null : $sbu,
+                'ytf_' . $vid, $when,
+                mb_substr($author, 0, 190),
+                mb_substr($channelId, 0, 160),
+                mb_substr($body, 0, 4000),
+                $url,
+                'https://www.youtube.com/channel/' . $channelId,
+                mb_substr($author, 0, 400),
+                YouTubeListenCollector::sentimentOf($body),
+                YouTubeListenCollector::intentOf($body),
+                YouTubeListenCollector::topicOf($body),
+                YouTubeListenCollector::intentOf($body),
+                preg_match('/\p{Bengali}/u', $body) ? 'bn' : 'en',
+                $likes, $likes, $views,
+                $this->runId,
+            ]);
+        // is_seeded = 1: this is the brand's own upload, not somebody
+        // in the market talking about it. Brand health separates the
+        // two, and counting our own marketing as positive sentiment
+        // about ourselves would measure the budget, not the reputation.
+    }
+
+    /* ============================================================
+       Resolving a channel URL to its id
+       ============================================================ */
+
+    /**
+     * Turn anything a person might paste into a UC... channel id.
+     *
+     * Accepts a bare id, /channel/UC..., /@handle, /c/name or /user/name.
+     * For the last three it fetches the page once and reads the
+     * channelId the page publishes about itself.
+     *
+     * @return array{ok:bool, channel_id:string, title:string, error:string}
+     */
+    public function resolve(string $input): array
+    {
+        $in = trim($input);
+        $fail = static fn(string $m): array =>
+            ['ok' => false, 'channel_id' => '', 'title' => '', 'error' => $m];
+
+        if ($in === '') return $fail('Nothing to resolve.');
+
+        // Already an id, or a /channel/ URL containing one.
+        if (preg_match('/(UC[\w-]{20,})/', $in, $m)) {
+            return $this->confirm($m[1]);
+        }
+
+        // Build a page URL from a handle or a vanity path.
+        $url = '';
+        if (preg_match('~youtube\.com/(@[\w.\-]+|c/[\w.\-]+|user/[\w.\-]+)~i', $in, $m)) {
+            $url = 'https://www.youtube.com/' . $m[1];
+        } elseif (preg_match('/^@[\w.\-]+$/', $in)) {
+            $url = 'https://www.youtube.com/' . $in;
+        } elseif (preg_match('/^[\w.\-]+$/', $in)) {
+            $url = 'https://www.youtube.com/@' . $in;
+        } else {
+            return $fail('That does not look like a YouTube channel id, handle or URL.');
+        }
+
+        $r = Http::get($url, ['Accept: text/html']);
+        $this->apiCalls++;
+        if ($r['status'] !== 200 || $r['body'] === '') {
+            return $fail("Could not open $url (HTTP {$r['status']}). Check the handle.");
+        }
+
+        // The page states its own channel id in its metadata. Several
+        // spellings, because YouTube's markup varies by surface.
+        foreach (['/"channelId":"(UC[\w-]{20,})"/',
+                  '~<meta itemprop="(?:channelId|identifier)" content="(UC[\w-]{20,})"~',
+                  '~/channel/(UC[\w-]{20,})~'] as $pat) {
+            if (preg_match($pat, $r['body'], $m)) return $this->confirm($m[1]);
+        }
+        return $fail('Opened the page but found no channel id in it. Use the /channel/UC... URL.');
+    }
+
+    /** Prove the id by fetching its feed and reading the channel name. */
+    private function confirm(string $channelId): array
+    {
+        $r = Http::get(self::FEED . '?channel_id=' . rawurlencode($channelId));
+        $this->apiCalls++;
+        if ($r['status'] !== 200) {
+            return ['ok' => false, 'channel_id' => $channelId, 'title' => '',
+                    'error' => "YouTube has no public feed for $channelId (HTTP {$r['status']})."];
+        }
+        $title = preg_match('~<name>([^<]*)</name>~', $r['body'], $m) ? trim($m[1]) : '';
+        $count = substr_count($r['body'], '<entry>');
+        return ['ok' => true, 'channel_id' => $channelId, 'title' => $title,
+                'error' => $count === 0 ? 'Resolved, but the channel has no public videos.' : ''];
+    }
+
+    /**
+     * Read every resolved YouTube channel.
+     *
+     * @return array{channels:int, videos:int, errors:string[]}
+     */
+    public function sweep(?int $sbuId = null, int $days = 180): array
+    {
+        $out = ['channels' => 0, 'videos' => 0, 'errors' => []];
+        $sql = "SELECT c.id, c.external_id, c.brand_id, b.name AS brand_name
+                  FROM sl_channel c JOIN sl_brand b ON b.id = c.brand_id
+                 WHERE c.platform='YOUTUBE' AND c.status='ACTIVE'
+                   AND c.external_id REGEXP '^UC'";
+        $args = [];
+        if ($sbuId !== null) {
+            $sql .= " AND (b.sbu_id = ? OR EXISTS (
+                        SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+                         WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
+            $args[] = $sbuId; $args[] = $sbuId;
+        }
+        $sql .= " ORDER BY FIELD(b.kind,'OWN','COMPETITOR'), b.name";
+
+        foreach (Db::rows($sql, $args) as $ch) {
+            $r = $this->collect($ch, $days);
+            $out['channels']++;
+            $out['videos'] += (int)$r['items'];
+            if (!$r['ok']) $out['errors'][] = $ch['brand_name'] . ': ' . $r['error'];
+        }
+        return $out;
+    }
+}

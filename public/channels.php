@@ -16,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $msgTone = 'bad';
     } else {
         $action    = (string)($_POST['action'] ?? '');
+        $yt = null; $ytResolved = null;
         $channelId = (int)($_POST['channel_id'] ?? 0);
         $ch        = $channelId ? BrandRegistry::channel($channelId) : null;
 
@@ -42,11 +43,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $msg = 'Cleared — that channel is back to being untracked.';
                 $msgTone = 'warn';
             } else {
-                // YouTube is the only platform where we can work from a
-                // pasted URL, because the channel id is in it.
-                if ($ch['platform'] === 'YOUTUBE' && $extId === '' && $url !== ''
-                    && preg_match('~youtube\.com/channel/(UC[\w-]{20,})~i', $url, $m)) {
-                    $extId = $m[1];
+                // YouTube: paste anything -- a /channel/ URL, an
+                // @handle, or a bare id -- and it is resolved against
+                // YouTube itself, then confirmed by reading the
+                // channel's public feed back. No API key involved.
+                if ($ch['platform'] === 'YOUTUBE' && !preg_match('/^UC[\w-]{20,}$/', $extId)) {
+                    $ref = $url !== '' ? $url : $handle;
+                    if ($ref !== '') {
+                        $yt = new YouTubeFeedCollector();
+                        $res = $yt->resolve($ref);
+                        if ($res['ok']) {
+                            $extId = $res['channel_id'];
+                            if ($res['title'] !== '') $handle = $res['title'];
+                            $url = 'https://www.youtube.com/channel/' . $extId;
+                            $ytResolved = $res;
+                        } else {
+                            $msg = $res['error'];
+                            $msgTone = 'bad';
+                        }
+                    }
                 }
                 // Instagram's business_discovery takes a bare username.
                 if ($ch['platform'] === 'INSTAGRAM') {
@@ -63,8 +78,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($access === 'OWNED' && $ch['access'] !== 'OWNED') $access = 'PUBLIC_API';
 
                 BrandRegistry::setHandle($channelId, $handle, $extId, $url, $access,
-                    !empty($_POST['verified']), $userId);
+                    !empty($_POST['verified']) || isset($ytResolved), $userId);
                 $msg = 'Saved. It will be read on the next sync.';
+
+                // Pull straight away for YouTube. The feed costs
+                // nothing, and a channel that fills with real,
+                // clickable videos the moment it is saved is the
+                // difference between believing the portal and not.
+                if ($ch['platform'] === 'YOUTUBE' && preg_match('/^UC[\w-]{20,}$/', $extId)) {
+                    try {
+                        $yt = $yt ?? new YouTubeFeedCollector();
+                        $n = $yt->readFeed($extId, $channelId, (int)$ch['brand_id'], 365);
+                        $msg = sprintf('Saved and read: %d video(s) pulled, each with a working '
+                                     . 'link. Open Content performance to see them.', $n);
+                    } catch (Throwable $e) {
+                        $msg = 'Saved, but the feed could not be read: ' . $e->getMessage();
+                        $msgTone = 'warn';
+                    }
+                }
             }
         } elseif ($action === 'manual') {
             $r = ManualCollector::record(

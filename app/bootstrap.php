@@ -44,6 +44,7 @@ require __DIR__ . '/Listen/AlertEngine.php';
 require __DIR__ . '/Listen/Collectors/Collector.php';
 require __DIR__ . '/Listen/Collectors/YouTubeCollector.php';
 require __DIR__ . '/Listen/Collectors/YouTubeListenCollector.php';
+require __DIR__ . '/Listen/Collectors/YouTubeFeedCollector.php';
 require __DIR__ . '/Listen/Collectors/NewsCollector.php';
 require __DIR__ . '/Listen/Collectors/FacebookOwnCollector.php';
 require __DIR__ . '/Listen/Collectors/FacebookPublicCollector.php';
