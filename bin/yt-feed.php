@@ -68,7 +68,17 @@ if (isset($opt['link']) && is_string($opt['link'])) {
 
     $say("resolving $ref");
     $r = $yt->resolve($ref);
-    if (!$r['ok']) { fwrite(STDERR, '  ' . $r['error'] . "\n"); exit(1); }
+    if (!$r['ok']) {
+        // A rate-limited feed (503) still leaves us with a channel id
+        // the page itself published -- that is proof enough to link,
+        // and the videos arrive on the next --pull.
+        if (!empty($r['channel_id']) && str_contains((string)($r['error'] ?? ''), '503')) {
+            $say('  feed is rate-limited (503); linking on the page-verified id and pulling later');
+        } else {
+            fwrite(STDERR, '  ' . $r['error'] . "\n");
+            exit(1);
+        }
+    }
 
     $chId = (int)Db::one("SELECT id FROM sl_channel WHERE brand_id = ? AND platform = 'YOUTUBE'",
         [(int)$brand['id']], 0);
@@ -95,8 +105,13 @@ if (isset($opt['link']) && is_string($opt['link'])) {
             $s['videos'] === null ? '?' : number_format($s['videos'])));
     }
 
-    $n = $yt->readFeed($r['channel_id'], $chId, (int)$brand['id'], 365);
-    $say("  pulled $n video(s), each with a working link");
+    $n = 0;
+    try {
+        $n = $yt->readFeed($r['channel_id'], $chId, (int)$brand['id'], 365);
+        $say("  pulled $n video(s), each with a working link");
+    } catch (Throwable $e) {
+        $say('  pull deferred: ' . $e->getMessage());
+    }
     exit(0);
 }
 
