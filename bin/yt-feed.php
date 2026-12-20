@@ -86,8 +86,37 @@ if (isset($opt['link']) && is_string($opt['link'])) {
     $say(sprintf('  linked %s -> %s (%s)', $brand['name'], $r['channel_id'], $r['title'] ?: '?'));
     if ($r['error'] !== '') $say('  note: ' . $r['error']);
 
+    if (!empty($r['stats'])) {
+        $yt->recordSnapshot($chId, $r['stats']);
+        $s = $r['stats'];
+        $say(sprintf('  subs %s, lifetime views %s, videos %s',
+            $s['subs'] === null ? '?' : number_format($s['subs']),
+            $s['views'] === null ? '?' : number_format($s['views']),
+            $s['videos'] === null ? '?' : number_format($s['videos'])));
+    }
+
     $n = $yt->readFeed($r['channel_id'], $chId, (int)$brand['id'], 365);
     $say("  pulled $n video(s), each with a working link");
+    exit(0);
+}
+
+/* ---------------- --subs ---------------- */
+if (isset($opt['subs'])) {
+    foreach (Db::rows(
+        "SELECT id, external_id, brand_id FROM sl_channel
+          WHERE platform='YOUTUBE' AND status='ACTIVE' AND external_id REGEXP '^UC'") as $ch) {
+        $st = $yt->pageStatsById((string)$ch['external_id']);
+        if ($st['subs'] === null && $st['views'] === null && $st['videos'] === null) {
+            $say('no stats for channel ' . $ch['external_id']);
+            continue;
+        }
+        $yt->recordSnapshot((int)$ch['id'], $st);
+        $say(sprintf('%d subs=%s views=%s videos=%s', (int)$ch['id'],
+            $st['subs'] === null ? '-' : number_format($st['subs']),
+            $st['views'] === null ? '-' : number_format($st['views']),
+            $st['videos'] === null ? '-' : number_format($st['videos'])));
+        usleep(400000);
+    }
     exit(0);
 }
 

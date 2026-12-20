@@ -263,7 +263,11 @@ final class YouTubeFeedCollector extends Collector
         foreach (['/"channelId":"(UC[\w-]{20,})"/',
                   '~<meta itemprop="(?:channelId|identifier)" content="(UC[\w-]{20,})"~',
                   '~/channel/(UC[\w-]{20,})~'] as $pat) {
-            if (preg_match($pat, $r['body'], $m)) return $this->confirm($m[1]);
+            if (preg_match($pat, $r['body'], $m)) {
+                $out = $this->confirm($m[1]);
+                if ($out['ok']) $out['stats'] = self::pageStats($r['body']);
+                return $out;
+            }
         }
         return $fail('Opened the page but found no channel id in it. Use the /channel/UC... URL.');
     }
@@ -354,6 +358,72 @@ final class YouTubeFeedCollector extends Collector
         $count = substr_count($r['body'], '<entry>');
         return ['ok' => true, 'channel_id' => $channelId, 'title' => $title,
                 'error' => $count === 0 ? 'Resolved, but the channel has no public videos.' : ''];
+    }
+
+    /**
+     * The real numbers a public channel page publishes about itself:
+     * subscribers, lifetime views and video count. The channel page
+     * carries them in its own JSON -- reading it is the same lookup a
+     * browser does, and it is what fills the Competitors screen with
+     * real, dated figures rather than estimates.
+     *
+     * @return array{subs:?int, views:?int, videos:?int}
+     */
+    public static function pageStats(string $html): array
+    {
+        $pick = static function (string $key, string $unit) use ($html): ?int {
+            $pat = '/"' . preg_quote($key, '/') . '":\{"simpleText":"([\d.,]+[KM]?)\s*'
+                 . preg_quote($unit, '/') . '"/';
+            if (!preg_match($pat, $html, $m)) {
+                $pat2 = '/"' . preg_quote($key, '/') . '":"([\d.,]+[KM]?)\s*'
+                      . preg_quote($unit, '/') . '"/';
+                if (!preg_match($pat2, $html, $m)) return null;
+            }
+            $s = str_replace(',', '', $m[1]);
+            if (preg_match('/^([\d.]+)([KM])$/', $s, $mm)) {
+                $n = (float)$mm[1];
+                $s = (string)round($mm[2] === 'K' ? $n * 1000 : $n * 1000000);
+            }
+            return ctype_digit($s) ? (int)$s : null;
+        };
+        return [
+            'subs'   => $pick('subscriberCountText', 'subscribers'),
+            'views'  => $pick('viewCountText', 'views'),
+            'videos' => $pick('videoCountText', 'videos'),
+        ];
+    }
+
+    /** Read a channel page's published numbers by channel id. */
+    public function pageStatsById(string $channelId): array
+    {
+        $r = Http::get('https://www.youtube.com/channel/' . rawurlencode($channelId),
+            ['Accept: text/html']);
+        $this->apiCalls++;
+        return ($r['status'] === 200 && $r['body'] !== '')
+            ? self::pageStats((string)$r['body'])
+            : ['subs' => null, 'views' => null, 'videos' => null];
+    }
+
+    /**
+     * Write today's snapshot row for a channel. These are real public
+     * figures, so source is IMPORT (a public page read, not an API).
+     */
+    public function recordSnapshot(int $slChannelId, array $stats): void
+    {
+        $subs   = $stats['subs']   ?? null;
+        $views  = $stats['views']  ?? null;
+        $videos = $stats['videos'] ?? null;
+        if ($subs === null && $views === null && $videos === null) return;
+        Db::run(
+            "INSERT INTO sl_channel_snapshot
+               (channel_id, snap_date, followers, content_count, lifetime_views, source)
+             VALUES (?, CURDATE(), ?, ?, ?, 'IMPORT')
+             ON DUPLICATE KEY UPDATE
+               followers = VALUES(followers),
+               content_count = VALUES(content_count),
+               lifetime_views = VALUES(lifetime_views),
+               source = 'IMPORT', fetched_at = NOW()",
+            [$slChannelId, $subs, $videos, $views]);
     }
 
     /**
