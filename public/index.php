@@ -23,12 +23,23 @@ SyncRunner::catchUp();
 $now  = Insights::headline($f);
 $was  = Insights::headline($prev);
 
+// Sentiment about US is computed with the same own-brands-only filter
+// Brand health uses, so the two screens say the same number for the
+// same thing. The dashboard used to feed its "Net sentiment" and
+// "Negative conversation" from the whole market, so a good week for
+// Shah Cement read here as a good week for Anwar while Brand health
+// said the opposite -- two windows, two answers, one metric name.
+$ownF = $f; $ownF['own'] = true;
+$ownPrev = Insights::previous($ownF);
+$oNow = Insights::headline($ownF);
+$oWas = Insights::headline($ownPrev);
+
 $sov        = Insights::shareOfVoice($f);
 $daily      = Insights::daily($f);
 $heat       = Insights::heat($f);
 $topics     = Insights::byTaxonomy($f, 'TOPIC');
 $platforms  = Insights::byPlatform($f);
-$npsSeries  = Insights::npsDaily($f);
+$npsSeries  = Insights::npsDaily($ownF);   // ours, matching the card above it
 $demoN      = Insights::demoCount($f);
 
 /* our share of voice */
@@ -80,20 +91,22 @@ shell_head('Overview', 'index.php');
       deltaChip(Insights::delta((float)$now['reach'], (float)$was['reach'])),
       'Modelled from public engagement ' . provenance('ESTIMATED'));
 
-  kpi('Negative conversation', num($now['neg']),
-      deltaChip(Insights::delta((float)$now['neg'], (float)$was['neg']), false),
-      pct($now['neg_pct']) . ' of everything said');
+  kpi('Negative about Anwar', num($oNow['neg']),
+      deltaChip(Insights::delta((float)$oNow['neg'], (float)$oWas['neg']), false),
+      pct($oNow['neg_pct']) . ' of what was said about us');
   ?>
 </div>
 
 <div class="grid g2">
 
-  <?php card_open('Net sentiment (NPS)', 'positive share minus negative share'); ?>
+  <?php card_open('Net sentiment (NPS) — about Anwar', 'positive share minus negative share, our brands only'); ?>
     <div class="strip">
       <?php
-      miniStat('Positive share', pct($now['pos_pct']), pointsChip($now['pos_pct'] - (float)$was['pos_pct']));
-      miniStat('Score now', number_format((float)$now['nps'], 1), pointsChip((float)$now['nps'] - (float)$was['nps']));
-      miniStat('Negative share', pct($now['neg_pct']), pointsChip($now['neg_pct'] - (float)$was['neg_pct'], false));
+      // The same own-brands figures Brand health shows -- one metric,
+      // one number, whichever screen it is read on.
+      miniStat('Positive share', pct($oNow['pos_pct']), pointsChip($oNow['pos_pct'] - (float)$oWas['pos_pct']));
+      miniStat('Score now', number_format((float)$oNow['nps'], 1), pointsChip((float)$oNow['nps'] - (float)$oWas['nps']));
+      miniStat('Negative share', pct($oNow['neg_pct']), pointsChip($oNow['neg_pct'] - (float)$oWas['neg_pct'], false));
       ?>
     </div>
     <?= Chart::line($labels, [[
