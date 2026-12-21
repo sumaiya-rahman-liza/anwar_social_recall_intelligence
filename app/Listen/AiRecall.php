@@ -154,6 +154,24 @@ final class AiRecall
             }
         }
 
+        // named_ours, group-wide, BEFORE the headline is computed.
+        //
+        // parse() stamps each answer with the unit-scoped flag, which is
+        // right for the pills but not for the headline: the definition
+        // of "ours" is any Anwar brand (see reclassify()). Yesterday's
+        // sweep proved what happens when only reclassify() applies it --
+        // every fresh audit was born unit-scoped, Cement Sheet's read
+        // 0.00% on screens until the next boot quietly repaired it, and
+        // the same number meant different things depending on when you
+        // looked. The definition has to hold from birth.
+        Db::run(
+            "UPDATE sl_ai_answer a
+                SET a.named_ours = EXISTS (
+                      SELECT 1 FROM sl_ai_brand_mention m
+                        JOIN sl_brand b ON b.id = m.brand_id
+                       WHERE m.answer_id = a.id AND b.kind = 'OWN')
+              WHERE a.audit_id = ?", [$auditId]);
+
         // Visibility: the share of successful answers that named us.
         $vis = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
                           FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]);
