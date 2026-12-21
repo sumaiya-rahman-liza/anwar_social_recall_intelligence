@@ -223,7 +223,10 @@ function emptyHint(array $f, string $what = 'mentions', int $showing = 0): void
 const SL_NAV = [
     ''                => [['index.php', 'Overview', 'grid'], ['reports.php', 'Custom reports', 'doc'],
                           ['search.php', 'Quick search', 'search']],
-    'Social · Monitor'=> [['posts.php', 'Content performance', 'grid2'], ['mentions.php', 'Mentions', 'chat'],
+    'Social · Monitor'=> [['posts.php', 'Content performance', 'grid2'],
+                          ['our-posts.php', 'Our posts', 'grid2'],
+                          ['competitor-posts.php', 'Competitor posts', 'target'],
+                          ['mentions.php', 'Mentions', 'chat'],
                           ['influencers.php', 'Influencers', 'star'], ['media.php', 'Media', 'news']],
     'Social · Intelligence' => [['brand-health.php', 'Brand health', 'shield'], ['community.php', 'Community', 'users'],
                           ['competitors.php', 'Competitors', 'target'], ['trends.php', 'Trends', 'trend'],
