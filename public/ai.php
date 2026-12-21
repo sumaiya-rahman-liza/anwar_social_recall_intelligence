@@ -126,15 +126,20 @@ if ($eng): ?>
         $tot = max(1, (int)$r['answers']); ?>
         <tr>
           <td><strong><?= e((string)$r['name']) ?></strong></td>
-          <td class="n"><?= (int)$r['answers'] ?></td>
-          <td class="n"><strong><?= (int)$r['ours'] ?></strong>
-              <span class="muted">(<?= pct(round(100 * (int)$r['ours'] / $tot, 1)) ?>)</span></td>
-          <td class="n"><?= (int)$r['ours_unit'] ?>
-              <span class="muted">(<?= pct(round(100 * (int)$r['ours_unit'] / $tot, 1)) ?>)</span></td>
-          <td class="n"><?= (int)$r['ours_rec'] ?: '—' ?></td>
-          <td><?= $r['top_rival'] === null ? '—'
-                : e((string)$r['top_rival']) . ' <span class="muted">(' . (int)$r['top_rival_n']
-                  . ' of ' . (int)$r['answers'] . ')</span>' ?></td>
+          <?php if ((int)$r['answers'] === 0): ?>
+            <td class="n">0</td>
+            <td colspan="4" class="muted"><?= e((string)$r['note']) ?></td>
+          <?php else: ?>
+            <td class="n"><?= (int)$r['answers'] ?></td>
+            <td class="n"><strong><?= (int)$r['ours'] ?></strong>
+                <span class="muted">(<?= pct(round(100 * (int)$r['ours'] / $tot, 1)) ?>)</span></td>
+            <td class="n"><?= (int)$r['ours_unit'] ?>
+                <span class="muted">(<?= pct(round(100 * (int)$r['ours_unit'] / $tot, 1)) ?>)</span></td>
+            <td class="n"><?= (int)$r['ours_rec'] ?: '—' ?></td>
+            <td><?= $r['top_rival'] === null ? '—'
+                  : e((string)$r['top_rival']) . ' <span class="muted">(' . (int)$r['top_rival_n']
+                    . ' of ' . (int)$r['answers'] . ')</span>' ?></td>
+          <?php endif; ?>
         </tr>
       <?php endforeach; ?>
       </tbody>

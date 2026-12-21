@@ -935,7 +935,8 @@ final class AiRecall
      */
     public static function byEngine(int $auditId): array
     {
-        $rows = Db::rows(
+        $answered = [];
+        foreach (Db::rows(
             "SELECT a.engine,
                     COUNT(*) AS answers,
                     SUM(a.named_ours) AS ours,
@@ -947,12 +948,45 @@ final class AiRecall
                                    AND m.stance = 'RECOMMENDED')) AS ours_rec
                FROM sl_ai_answer a
               WHERE a.audit_id = ? AND a.ok = 1
-              GROUP BY a.engine ORDER BY a.engine", [$auditId]);
+              GROUP BY a.engine", [$auditId]) as $r) {
+            $answered[(string)$r['engine']] = $r;
+        }
 
-        $names = [];
-        foreach (AiEngine::all() as $e) $names[(string)$e['code']] = (string)$e['name'];
+        // EVERY engine on file is a row, answered or not. "Why is this
+        // only DeepSeek?" is a question the table itself has to answer:
+        // an engine with no key, a spent quota, or no answers in this
+        // audit says so in its own row instead of silently not existing.
+        $out = [];
+        foreach (AiEngine::all() as $e) {
+            $code = (string)$e['code'];
+            $r = $answered[$code] ?? null;
+            $note = '';
+            if ($r === null) {
+                $hasKey = AiEngine::key($e) !== null;
+                $err = trim((string)$e['last_error']);
+                if ((string)$e['status'] !== 'ACTIVE' || !$hasKey) {
+                    $note = 'No API key — add one on Setup to include this engine.';
+                } elseif ($err !== '' && self::isQuotaError($err)) {
+                    $note = 'Free daily quota was spent — it rejoins when the quota resets.';
+                } else {
+                    $note = 'Connected, but gave no usable answer in this audit.';
+                }
+            }
+            $out[] = [
+                'engine'      => $code,
+                'name'        => (string)$e['name'],
+                'answers'     => (int)($r['answers'] ?? 0),
+                'ours'        => (int)($r['ours'] ?? 0),
+                'ours_unit'   => (int)($r['ours_unit'] ?? 0),
+                'ours_rec'    => (int)($r['ours_rec'] ?? 0),
+                'top_rival'   => null,
+                'top_rival_n' => 0,
+                'note'        => $note,
+            ];
+        }
 
-        foreach ($rows as $i => $r) {
+        foreach ($out as $i => $r) {
+            if ($r['answers'] === 0) continue;
             $top = Db::row(
                 "SELECT m.brand_name, COUNT(DISTINCT m.answer_id) n
                    FROM sl_ai_brand_mention m
@@ -961,11 +995,14 @@ final class AiRecall
                   WHERE m.audit_id = ? AND a.engine = ? AND b.kind = 'COMPETITOR'
                   GROUP BY m.brand_id, m.brand_name
                   ORDER BY n DESC LIMIT 1", [$auditId, (string)$r['engine']]);
-            $rows[$i]['name']        = $names[(string)$r['engine']] ?? (string)$r['engine'];
-            $rows[$i]['top_rival']   = $top['brand_name'] ?? null;
-            $rows[$i]['top_rival_n'] = (int)($top['n'] ?? 0);
+            $out[$i]['top_rival']   = $top['brand_name'] ?? null;
+            $out[$i]['top_rival_n'] = (int)($top['n'] ?? 0);
         }
-        return $rows;
+
+        // Engines that answered first, then the absent ones in a stable
+        // order, so the table reads results-then-reasons.
+        usort($out, static fn($a, $b) => [$b['answers'] > 0, $a['name']] <=> [$a['answers'] > 0, $b['name']]);
+        return $out;
     }
 
     /** Brands named in one answer. */
