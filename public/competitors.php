@@ -126,7 +126,7 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
     miniStat('Brands on chart', (string)count($overTime['series']));
     ?>
   </div>
-  <?= Chart::line($overTime['labels'], $overTime['series'], ['height' => 260, 'min' => 0]) ?>
+  <?= Chart::line($overTime['labels'], $overTime['series'], ['height' => 360, 'min' => 0]) ?>
   <p class="muted" style="font-size:11.5px;margin:10px 0 0">
     Each line is that brand's percentage of the day's total conversation, so they sum to 100%
     on any given day. A day nobody posted is a break in the line, not a zero.

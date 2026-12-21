@@ -76,7 +76,7 @@ shell_head('Influencers', 'influencers.php', ['Monitor']);
     <?= Chart::columns(array_map(static fn($t) => [
         'label' => $t,
         'segments' => [[count($tiers[$t]), Chart::SERIES[0], $t . ' voices']],
-    ], array_keys($tiers)), ['height' => 170]) ?>
+    ], array_keys($tiers)), ['height' => 237]) ?>
     <p class="muted" style="font-size:11.5px;margin:12px 0 0">
       <strong>Macro</strong> 100k+ · <strong>Mid</strong> 25k+ · <strong>Micro</strong> 5k+ ·
       <strong>Nano</strong> under 5k. In building materials the micro tier converts best:

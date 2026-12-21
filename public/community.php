@@ -118,7 +118,7 @@ shell_head('Community', 'community.php', ['Intelligence']);
   </div>
   <?= Chart::line($labels, [
       ['name' => 'Mentions', 'points' => array_map(static fn($r) => (int)$r['v'], $daily), 'colour' => Chart::SERIES[0]],
-  ], ['height' => 210]) ?>
+  ], ['height' => 294]) ?>
 <?php card_close(); ?>
 
 <?php card_open('Communities in detail', ''); ?>

@@ -37,7 +37,7 @@ aiNav('ai-audits.php', $audit);
   <?php card_open('Our visibility over time', 'share of answers naming us, per audit'); ?>
     <?= Chart::line($labels, [[
         'name' => 'Visibility %', 'points' => $points, 'colour' => Chart::SERIES[0],
-    ]], ['height' => 200, 'min' => 0]) ?>
+    ]], ['height' => 280, 'min' => 0]) ?>
   <?php card_close(); ?>
 <?php endif; ?>
 

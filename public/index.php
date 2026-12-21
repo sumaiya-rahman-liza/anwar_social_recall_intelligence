@@ -128,7 +128,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
     </div>
     <?= Chart::line($labels, [[
         'name' => 'NPS', 'points' => $npsSeries, 'colour' => Chart::SERIES[0],
-    ]], ['height' => 190]) ?>
+    ]], ['height' => 266]) ?>
     <p class="muted" style="font-size:11.5px;margin:8px 0 0">
       On a −100 to +100 scale. A day with no mentions is a gap, not a zero — the line
       breaks rather than pretending the market was neutral.
@@ -191,7 +191,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
         ['name' => 'Positive', 'points' => array_map(static fn($r) => (int)$r['pos'], $daily), 'colour' => Chart::POS],
         ['name' => 'Neutral',  'points' => array_map(static fn($r) => (int)$r['neu'], $daily), 'colour' => Chart::NEU],
         ['name' => 'Negative', 'points' => array_map(static fn($r) => (int)$r['neg'], $daily), 'colour' => Chart::NEG],
-    ], ['height' => 210]) ?>
+    ], ['height' => 294]) ?>
   <?php card_close(); ?>
 </div>
 
@@ -205,7 +205,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
             [(int)$t['neu'], Chart::NEU, 'Neutral'],
             [(int)$t['neg'], Chart::NEG, 'Negative'],
         ],
-    ], array_slice($topics, 0, 7)), ['height' => 200]) ?>
+    ], array_slice($topics, 0, 7)), ['height' => 280]) ?>
     <?= Chart::legend([
         ['name' => 'Positive', 'colour' => Chart::POS],
         ['name' => 'Neutral',  'colour' => Chart::NEU],

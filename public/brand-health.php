@@ -52,7 +52,7 @@ shell_head('Brand health', 'brand-health.php', ['Intelligence']);
       miniStat('Negative share', pct($now['neg_pct']), pointsChip($now['neg_pct'] - (float)$was['neg_pct'], false));
       ?>
     </div>
-    <?= Chart::line($labels, [['name' => 'NPS', 'points' => $nps, 'colour' => Chart::SERIES[0]]], ['height' => 200]) ?>
+    <?= Chart::line($labels, [['name' => 'NPS', 'points' => $nps, 'colour' => Chart::SERIES[0]]], ['height' => 280]) ?>
     <p class="muted" style="font-size:11.5px;margin:9px 0 0">
       Scale is −100 to +100. Around zero means the market is talking about us without strong
       feeling either way, which for building materials is normal and not a problem.
@@ -96,7 +96,7 @@ shell_head('Brand health', 'brand-health.php', ['Intelligence']);
       ['name' => 'Positive', 'points' => array_map(static fn($r) => (int)$r['pos'], $daily), 'colour' => Chart::POS],
       ['name' => 'Neutral',  'points' => array_map(static fn($r) => (int)$r['neu'], $daily), 'colour' => Chart::NEU],
       ['name' => 'Negative', 'points' => array_map(static fn($r) => (int)$r['neg'], $daily), 'colour' => Chart::NEG],
-  ], ['height' => 230]) ?>
+  ], ['height' => 322]) ?>
 <?php card_close(); ?>
 
 <div class="grid g2">
@@ -112,7 +112,7 @@ shell_head('Brand health', 'brand-health.php', ['Intelligence']);
     <?php $engDaily = Insights::daily($f, 'engagement'); ?>
     <?= Chart::line(array_map(static fn($r) => date('M j', strtotime((string)$r['d'])), $engDaily),
         [['name' => 'Engagement', 'points' => array_map(static fn($r) => (int)$r['v'], $engDaily),
-          'colour' => Chart::SERIES[0]]], ['height' => 200]) ?>
+          'colour' => Chart::SERIES[0]]], ['height' => 280]) ?>
   <?php card_close(); ?>
 
   <?php card_open('Engagement by channel', ''); ?>

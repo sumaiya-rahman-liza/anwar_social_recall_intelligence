@@ -210,7 +210,7 @@ final class Chart
         if ($n < 2 || !$series) return self::empty();
 
         $w = (int)($opt['width'] ?? 1000);
-        $h = (int)($opt['height'] ?? 230);
+        $h = (int)($opt['height'] ?? 300);
         $padL = 44; $padR = 12; $padT = 10; $padB = 26;
         $pw = $w - $padL - $padR;
         $ph = $h - $padT - $padB;
@@ -361,7 +361,7 @@ final class Chart
     public static function columns(array $cols, array $opt = []): string
     {
         if (!$cols) return self::empty();
-        $h = (int)($opt['height'] ?? 220);
+        $h = (int)($opt['height'] ?? 280);
         $max = 0.0;
         foreach ($cols as $c) {
             $t = 0.0;
@@ -440,7 +440,7 @@ final class Chart
     {
         if (!$points) return self::empty();
         $w = (int)($opt['width'] ?? 1000);
-        $h = (int)($opt['height'] ?? 240);
+        $h = (int)($opt['height'] ?? 300);
         $padL = 46; $padR = 14; $padT = 14; $padB = 26;
         $pw = $w - $padL - $padR; $ph = $h - $padT - $padB;
 

@@ -86,7 +86,7 @@ shell_head('Trends', 'trends.php', ['Intelligence']);
       ?>
     </div>
   <?php endif; ?>
-  <?= Chart::bubbles($spikes['points'], $spikes['labels'], $spikes['series'], ['height' => 250]) ?>
+  <?= Chart::bubbles($spikes['points'], $spikes['labels'], $spikes['series'], ['height' => 350]) ?>
   <p class="muted" style="font-size:11.5px;margin:10px 0 0">
     A tall bubble is a day a topic got unusually engaging; a wide one is a day many people
     raised it. Tall and narrow usually means one post went off — worth opening.

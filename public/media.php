@@ -88,7 +88,7 @@ shell_head('Media', 'media.php', ['Monitor']);
       ['name' => 'Positive', 'points' => array_map(static fn($r) => (int)$r['pos'], $daily), 'colour' => Chart::POS],
       ['name' => 'Neutral',  'points' => array_map(static fn($r) => (int)$r['neu'], $daily), 'colour' => Chart::NEU],
       ['name' => 'Negative', 'points' => array_map(static fn($r) => (int)$r['neg'], $daily), 'colour' => Chart::NEG],
-  ], ['height' => 220]) ?>
+  ], ['height' => 308]) ?>
 <?php card_close(); ?>
 
 <?php card_open('Coverage', count($stories) . ' recent stories'); ?>

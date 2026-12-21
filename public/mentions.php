@@ -74,7 +74,7 @@ evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['
       'name' => 'Mentions',
       'points' => array_map(static fn($r) => (int)$r['v'], $daily),
       'colour' => Chart::SERIES[0],
-  ]], ['height' => 220]) ?>
+  ]], ['height' => 308]) ?>
 <?php card_close(); ?>
 
 <div class="grid g2">
