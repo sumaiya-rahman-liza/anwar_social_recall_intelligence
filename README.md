@@ -251,8 +251,9 @@ The container bootstraps itself: waits for MySQL, applies all three migrations, 
 four unit logins, and seeds demo data so every screen has something in it. All of it is
 idempotent, so a redeploy keeps the database and changes nothing.
 
-Sign in with staff ID **16371**, **18949**, **18950** or **18951** (one per business unit),
-password `1234567890` — change `DEMO_PASSWORD` before anyone else can reach it.
+Sign in with one of the four unit staff IDs and the password set in `DEMO_PASSWORD`.
+The IDs and password are deployment configuration, not documentation — they live in the
+environment, and the defaults must be changed before the site is reachable by anyone else.
 
 ### On Dokploy
 
