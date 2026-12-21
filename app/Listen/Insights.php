@@ -26,15 +26,17 @@ declare(strict_types=1);
 final class Insights
 {
     /** Normalise the request into a filter array. */
-    public static function filter(array $q, array $sbuScope = []): array
+    public static function filter(array $q, array $sbuScope = [], int $defaultDays = 30): array
     {
-        // Default window is 30 days. Every headline on every screen is
-        // compared against the 30 days before it, so the default has to
-        // be short enough that a comparable previous window actually
-        // has data in it â€” a 70-day default against a 70-day history
-        // makes every "change" column read as a dash.
+        // Default window is 30 days unless a screen asks for longer.
+        // The listing screens compare against the window before them,
+        // so their default stays short enough that a comparable
+        // previous window actually has data in it; the dashboard asks
+        // for 365 because an overview's job is the year, with the
+        // filter bar still narrowing to any month.
         $to   = isset($q['to'])   && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$q['to'])   ? (string)$q['to']   : date('Y-m-d');
-        $from = isset($q['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$q['from']) ? (string)$q['from'] : date('Y-m-d', strtotime('-29 days', strtotime($to)));
+        $from = isset($q['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$q['from']) ? (string)$q['from']
+              : date('Y-m-d', strtotime('-' . (max(1, $defaultDays) - 1) . ' days', strtotime($to)));
         if ($from > $to) [$from, $to] = [$to, $from];
 
         $unit = class_exists('Unit') ? Unit::id() : 0;

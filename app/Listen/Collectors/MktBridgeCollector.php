@@ -122,15 +122,103 @@ final class MktBridgeCollector extends Collector
                 $posts = $j['posts'] ?? [];
                 $n = 0;
                 foreach ($posts as $p) $n += $this->savePost($p) ? 1 : 0;
+
+                // The comments are the half that matters for sentiment.
+                // Our own posts are our voice -- seeded, neutral by
+                // definition -- so a portal that only holds posts shows
+                // an NPS of exactly zero for ever. The audience lives in
+                // the comments, and the marketing app has already had
+                // them classified (sentiment, complaint/lead/praise
+                // tags, urgency) by its own AI pass. Copying the result
+                // is better than re-judging: one classification, one
+                // story, same as the post numbers.
+                $m = $this->saveComments();
+                $out['mentions'] += $m;
+
                 $out['units']++;
                 $out['posts'] += $n;
-                $this->logEnd($logId, true, $n);
+                $this->logEnd($logId, true, $n + $m);
             } catch (Throwable $e) {
                 $out['errors'][] = "mkt sbu $sbu: " . $e->getMessage();
                 $this->logEnd($logId, false, 0, $e->getMessage());
             }
         }
         return $out;
+    }
+
+    /**
+     * The unit's audience comments, paged out of dm/monitor/comments.
+     *
+     * by_page rows are our own replies and are skipped: a brand
+     * answering itself is not the market speaking. Everything else is
+     * an UNSEEDED mention -- a real person, with the marketing app's
+     * sentiment and tag, and a permalink to the exact comment.
+     */
+    private function saveComments(int $cap = 400): int
+    {
+        $n = 0;
+        for ($offset = 0; $offset < $cap; ) {
+            $j = $this->api('dm/monitor/comments&filter=ALL&offset=' . $offset);
+            $items = $j['items'] ?? [];
+            if ($items === []) break;
+            foreach ($items as $c) {
+                $offset++;
+                if (!empty($c['by_page'])) continue;
+                if ($this->saveComment($c)) $n++;
+            }
+            if (count($items) < 40) break;   // the route pages by 40
+        }
+        return $n;
+    }
+
+    private function saveComment(array $c): bool
+    {
+        $page = trim((string)($c['post']['page'] ?? ''));
+        $text = trim((string)($c['text'] ?? ''));
+        $id   = (string)($c['id'] ?? '');
+        if ($page === '' || $text === '' || $id === '') return false;
+
+        $brand = $this->brandForPage($page);
+        if ($brand === null) return false;
+
+        $sent = match ((string)($c['sentiment'] ?? '')) {
+            'POSITIVE' => 'POS',
+            'NEGATIVE' => 'NEG',
+            'NEUTRAL'  => 'NEU',
+            default    => 'NEU',
+        };
+        $sbu = Db::one("SELECT COALESCE(b.sbu_id, MIN(mk.sbu_id)) FROM sl_brand b
+                          LEFT JOIN sl_brand_market bm ON bm.brand_id = b.id
+                          LEFT JOIN sl_market mk ON mk.id = bm.market_id
+                         WHERE b.id = ? GROUP BY b.id, b.sbu_id", [(int)$brand['id']]);
+
+        Db::run(
+            "INSERT INTO sl_mention
+               (brand_id, sbu_id, platform, ext_id, found_at, said_at, author, author_handle,
+                body, url, parent_url, parent_title, sentiment, tag, lang, likes, engagement,
+                is_seeded, is_demo, risk, evidence, source_kind, collected_run)
+             VALUES (?,?, 'FACEBOOK', ?, NOW(), ?,?,?,?,?,?,?,?,?,?,?,?, 0, 0, ?, 'VERIFIED',
+                     'MKT_BRIDGE', ?)
+             ON DUPLICATE KEY UPDATE
+               sentiment = VALUES(sentiment), tag = VALUES(tag), likes = VALUES(likes),
+               risk = VALUES(risk), evidence = 'VERIFIED'",
+            [
+                (int)$brand['id'], $sbu === false ? null : $sbu,
+                'mktc_' . $id, (string)($c['at'] ?? date('Y-m-d H:i:s')),
+                mb_substr((string)($c['from'] ?? ''), 0, 190),
+                mb_substr((string)($c['from'] ?? ''), 0, 160),
+                mb_substr($text, 0, 4000),
+                (string)($c['link'] ?? ''),
+                (string)($c['post']['link'] ?? ''),
+                mb_substr((string)($c['post']['title'] ?? ''), 0, 400),
+                $sent,
+                mb_substr((string)($c['tag'] ?? ''), 0, 30),
+                preg_match('/\p{Bengali}/u', $text) ? 'bn' : 'en',
+                (int)($c['likes'] ?? 0), (int)($c['likes'] ?? 0),
+                !empty($c['urgent']) ? 'HIGH' : 'LOW',
+                $this->runId,
+            ]);
+        return true;
     }
 
     /** One post from dm/monitor into content + metric + mention. */

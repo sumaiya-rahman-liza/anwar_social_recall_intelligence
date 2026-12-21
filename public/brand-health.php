@@ -6,7 +6,7 @@ require __DIR__ . '/../app/Templates/shell.php';
 Auth::require();
 
 $scope = Auth::scope();
-$f     = Insights::filter($_GET, $scope);
+$f     = Insights::filter($_GET, $scope, 365);   // same default as the dashboard, same numbers
 // This screen is about Anwar, not about the market. Without this it
 // counted every brand in the unit, so a bad week for Shah Cement read
 // as a bad week for us.

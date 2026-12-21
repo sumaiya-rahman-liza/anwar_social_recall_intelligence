@@ -15,7 +15,7 @@ if (!Db::installed()) {
 }
 
 $scope = Auth::scope();
-$f     = Insights::filter($_GET, $scope);
+$f     = Insights::filter($_GET, $scope, 365);   // an overview's job is the year
 $prev  = Insights::previous($f);
 
 SyncRunner::catchUp();
@@ -72,6 +72,23 @@ shell_head('Overview', 'index.php');
   and labelled wherever it appears.
 </p>
 
+<?php
+// Quick ranges: the year is the default; one click narrows to a month.
+$qr = static function (string $label, string $from, string $to) use ($f): string {
+    $on = $f['from'] === $from && $f['to'] === $to;
+    return '<a class="chip' . ($on ? ' chip--up' : ' chip--flat') . '" style="text-decoration:none" href="?from='
+         . e($from) . '&to=' . e($to) . '">' . e($label) . '</a>';
+};
+echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
+   . '<span class="muted" style="font-size:11.5px">Range:</span>'
+   . $qr('This year', date('Y-01-01'), date('Y-m-d'))
+   . $qr('Last 12 months', date('Y-m-d', strtotime('-364 days')), date('Y-m-d'))
+   . $qr('This month', date('Y-m-01'), date('Y-m-d'))
+   . $qr('Last month', date('Y-m-01', strtotime('first day of last month')),
+                       date('Y-m-t', strtotime('first day of last month')))
+   . $qr('30 days', date('Y-m-d', strtotime('-29 days')), date('Y-m-d'))
+   . '</p>';
+?>
 <?php filterBar($f); ?>
 <?php emptyHint($f, 'mentions', (int)$now['mentions']); ?>
 <?php demoBanner($demoN, $f); ?>
