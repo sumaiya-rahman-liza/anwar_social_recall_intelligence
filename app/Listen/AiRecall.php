@@ -207,6 +207,8 @@ final class AiRecall
             'free allocation', 'neurons', 'workers paid',
             // Anthropic, generic
             'credit balance is too low', 'out of credits', 'usage limit',
+            // OpenAI prepaid: "You have no credits remaining."
+            'no credits remaining', 'insufficient_quota',
         ] as $needle) {
             if (str_contains($e, $needle)) return true;
         }
@@ -967,7 +969,8 @@ final class AiRecall
                 if ((string)$e['status'] !== 'ACTIVE' || !$hasKey) {
                     $note = 'No API key — add one on Setup to include this engine.';
                 } elseif ($err !== '' && self::isQuotaError($err)) {
-                    $note = 'Free daily quota was spent — it rejoins when the quota resets.';
+                    $note = 'Out of quota or credit — it rejoins once the free quota resets '
+                          . 'or the account is topped up.';
                 } else {
                     $note = 'Connected, but gave no usable answer in this audit.';
                 }

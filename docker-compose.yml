@@ -67,6 +67,7 @@ services:
       # CF_ACCOUNT_ID (Cloudflare Workers AI takes the account id in
       # the URL). Env::get falls back to the process environment, and
       # the entrypoint also writes them into .env.
+      AI_KEY_OPENAI: ${AI_KEY_OPENAI:-}
       AI_KEY_DEEPSEEK: ${AI_KEY_DEEPSEEK:-}
       AI_KEY_GEMINI: ${AI_KEY_GEMINI:-}
       AI_KEY_CLOUDFLARE: ${AI_KEY_CLOUDFLARE:-}
