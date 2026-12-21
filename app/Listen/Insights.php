@@ -73,6 +73,7 @@ final class Insights
             // market. Not reader-settable: which brands a screen is
             // about is a property of the screen, not a filter.
             'own'       => false,
+            'rivals'    => false,
             'platform'  => $arr($q['platform'] ?? null),
             'topic'     => $arr($q['topic'] ?? null),
             'intent'    => $arr($q['intent'] ?? null),
@@ -173,6 +174,14 @@ final class Insights
         if (!empty($f['own'])) {
             $sql .= " AND EXISTS (SELECT 1 FROM sl_brand b3
                                    WHERE b3.id = $a.brand_id AND b3.kind = 'OWN')";
+        }
+        // The mirror of `own`: competitors only. The Mentions screen
+        // shows the two piles side by side, and a side-by-side made by
+        // two different mechanisms would eventually disagree with its
+        // own totals; both halves go through this one WHERE.
+        if (!empty($f['rivals'])) {
+            $sql .= " AND EXISTS (SELECT 1 FROM sl_brand b4
+                                   WHERE b4.id = $a.brand_id AND b4.kind = 'COMPETITOR')";
         }
 
         // The active unit. A competitor belongs to every unit whose

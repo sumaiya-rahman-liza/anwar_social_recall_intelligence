@@ -254,13 +254,27 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
   <?php card_close(); ?>
 </div>
 
-<?php card_open('Competitive standing', 'every brand, this period'); ?>
+<?php
+// Social and AI side by side on the one table that claims to show the
+// whole standing. The engines' numbers come from the unit's latest
+// audit; a brand the audit never saw shows a dash, not a zero, because
+// "not asked" and "never named" are different findings.
+$aiVis = [];
+$aiAudit = AiRecall::latestAudit(Unit::id() ?: null);
+if ($aiAudit) {
+    foreach (AiRecall::leaderboard((int)$aiAudit['id']) as $r) {
+        if (!empty($r['brand_id'])) $aiVis[(int)$r['brand_id']] = (float)$r['visibility'];
+    }
+}
+?>
+<?php card_open('Competitive standing', 'every brand, this period — social and AI together'); ?>
   <div class="tbl-wrap">
     <table class="tbl">
       <thead><tr>
         <th>Brand</th><th>Company</th><th class="n">Mentions</th><th class="n">Share</th>
         <th class="n">Change</th><th class="n">Positive</th><th class="n">Engagement</th>
         <th class="n">Avg. eng.</th><th class="n">Est. reach</th><th>Reach is</th>
+        <th class="n">AI visibility</th>
       </tr></thead>
       <tbody>
       <?php foreach ($sov as $b):
@@ -282,13 +296,19 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
           <td class="n"><?= number_format((int)$b['engagement'] / $m, 1) ?></td>
           <td class="n"><?= num($b['reach']) ?></td>
           <td><?= $own ? provenance('MEASURED') : provenance('ESTIMATED') ?></td>
+          <td class="n"><?= isset($aiVis[(int)$b['id']])
+              ? '<a href="ai-competitors.php">' . pct($aiVis[(int)$b['id']]) . '</a>'
+              : '<span class="muted">—</span>' ?></td>
         </tr>
       <?php endforeach; ?>
-      <?php if (!$sov): ?><tr><td colspan="10" class="muted">No data in this period.</td></tr><?php endif; ?>
+      <?php if (!$sov): ?><tr><td colspan="11" class="muted">No data in this period.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>
-  <?php notice('<strong>Why the last two columns differ.</strong> Mentions, engagement and '
+  <?php notice('<strong>AI visibility</strong> is the share of answer-engine replies naming the '
+    . 'brand in the unit’s latest audit — a dash means the audit never saw it, which is not the '
+    . 'same as being named zero times. Click through for the per-engine detail.', 'info'); ?>
+  <?php notice('<strong>Why the reach columns differ.</strong> Mentions, engagement and '
     . 'positive share are measured for every brand on this table, ours and theirs — that data is '
     . 'public. Reach is not: no platform reports a competitor\'s reach to anyone. '
     . ReachModel::caveat('FACEBOOK'), 'info'); ?>

@@ -14,7 +14,19 @@ $was   = Insights::headline($prev);
 $daily = Insights::daily($f);
 $plats = Insights::byPlatform($f);
 $intents = Insights::byTaxonomy($f, 'INTENT');
-$list  = Insights::mentions($f, 60, max(0, (int)($_GET['o'] ?? 0)));
+// The page is two piles, not one: what the market says about US, and
+// what it says about the COMPETITORS. A single mixed list made readers
+// do the sorting in their heads, and the first question in front of it
+// was always "which of these are ours?". Both halves run through the
+// same WHERE as the charts above them, so the sections always sum to
+// the totals beside them.
+$split = Insights::oursVsRivals($f);
+$fOwn = $f; $fOwn['own'] = true;
+$fRiv = $f; $fRiv['rivals'] = true;
+$oOurs = max(0, (int)($_GET['oo'] ?? 0));
+$oRiv  = max(0, (int)($_GET['oc'] ?? 0));
+$listOurs = Insights::mentions($fOwn, 40, $oOurs);
+$listRiv  = Insights::mentions($fRiv, 40, $oRiv);
 $demoN = Insights::demoCount($f);
 
 $labels = array_map(static fn($r) => date('M j', strtotime((string)$r['d'])), $daily);
@@ -38,7 +50,7 @@ shell_head('Mentions', 'mentions.php', ['Monitor']);
   Everything said about the brands we track, where it was said, and what it was about.
 </p>
 
-<?php oursStrip(Insights::oursVsRivals($f)); ?>
+<?php oursStrip($split); ?>
 
 <?php filterBar($f); ?>
 <?php
@@ -108,15 +120,12 @@ evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['
   <?php card_close(); ?>
 </div>
 
-<?php card_open(count($list) . ' most recent mentions', 'newest first'); ?>
-  <div class="tbl-wrap">
-    <table class="tbl">
-      <thead><tr>
-        <th>When</th><th>Brand</th><th>Who</th><th>What they said</th>
-        <th>Where</th><th>Topic</th><th>Tone</th><th class="n">Eng.</th><th>Proof</th>
-      </tr></thead>
-      <tbody>
-      <?php foreach ($list as $m): ?>
+<?php
+/** One mention row; both sections use the same renderer so the two
+ *  halves can never drift apart in what they show. */
+function mentionRows(array $list, array $f, int $colspan = 9): void
+{
+    foreach ($list as $m): ?>
         <tr<?= ($m['brand_kind'] ?? '') === 'OWN' ? ' class="is-own"' : '' ?>>
           <td class="muted" style="white-space:nowrap;font-size:11.5px">
             <?= $m['said_at'] ? e(date('d M, H:i', strtotime((string)$m['said_at']))) : '—' ?></td>
@@ -125,7 +134,7 @@ evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['
             <?= e((string)$m['author']) ?>
             <?php if ($m['author_followers']): ?><br><span class="muted" style="font-size:10.5px"><?= num($m['author_followers']) ?> followers</span><?php endif; ?>
           </td>
-          <td style="max-width:48ch"><?= e(mb_substr((string)$m['body'], 0, 240)) ?></td>
+          <td style="max-width:44ch"><?= e(mb_substr((string)$m['body'], 0, 240)) ?></td>
           <td style="font-size:11.5px">
             <?= e((string)$m['platform']) ?>
             <?php if (!empty($m['community_name'])): ?><br><span class="muted"><?= e(mb_substr((string)$m['community_name'], 0, 28)) ?></span><?php endif; ?>
@@ -135,25 +144,51 @@ evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['
           <td class="n"><?= num($m['engagement']) ?></td>
           <td><?= evidenceLink($m['url'] ?? null, 'Open', $m['parent_url'] ?? null) ?></td>
         </tr>
-      <?php endforeach; ?>
-      <?php if (!$list): ?>
-        <tr><td colspan="9" class="muted">
-          No mentions in this period. If this is a fresh install, run
-          <span class="kbd">php tools/seed_demo.php</span> to populate the screens with
-          illustrative data, or connect a YouTube key on <a href="setup.php">Setup</a>.
-        </td></tr>
-      <?php endif; ?>
-      </tbody>
+    <?php endforeach;
+    if (!$list): ?>
+        <tr><td colspan="<?= $colspan ?>" class="muted">Nothing in this period under the current filters.</td></tr>
+    <?php endif;
+}
+
+function mentionHead(): void
+{
+    echo '<thead><tr><th>When</th><th>Brand</th><th>Who</th><th>What they said</th>'
+       . '<th>Where</th><th>Topic</th><th>Tone</th><th class="n">Eng.</th><th>Proof</th></tr></thead>';
+}
+
+function pager(array $f, string $param, int $offset, int $got, int $page = 40): void
+{
+    if ($offset <= 0 && $got < $page) return;
+    echo '<div class="toolbar" style="margin:12px 0 0">';
+    if ($offset > 0) echo '<a class="btn btn--ghost btn--sm" href="mentions.php?'
+        . e(fq($f, [$param => max(0, $offset - $page)])) . '">← Newer</a>';
+    echo '<span class="toolbar__sp"></span>';
+    if ($got === $page) echo '<a class="btn btn--ghost btn--sm" href="mentions.php?'
+        . e(fq($f, [$param => $offset + $page])) . '">Older →</a>';
+    echo '</div>';
+}
+?>
+
+<?php card_open('Our mentions — ' . num((int)$split['ours']) . ' in this period',
+                'what the market says about Anwar, newest first'); ?>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <?php mentionHead(); ?>
+      <tbody><?php mentionRows($listOurs, $f); ?></tbody>
     </table>
   </div>
-  <?php $o = max(0, (int)($_GET['o'] ?? 0)); ?>
-  <?php if ($o > 0 || count($list) === 60): ?>
-    <div class="toolbar" style="margin:12px 0 0">
-      <?php if ($o > 0): ?><a class="btn btn--ghost btn--sm" href="mentions.php?<?= e(fq($f, ['o' => max(0, $o - 60)])) ?>">← Newer</a><?php endif; ?>
-      <span class="toolbar__sp"></span>
-      <?php if (count($list) === 60): ?><a class="btn btn--ghost btn--sm" href="mentions.php?<?= e(fq($f, ['o' => $o + 60])) ?>">Older →</a><?php endif; ?>
-    </div>
-  <?php endif; ?>
+  <?php pager($f, 'oo', $oOurs, count($listOurs)); ?>
+<?php card_close(); ?>
+
+<?php card_open('Competitor mentions — ' . num((int)$split['rivals']) . ' in this period',
+                'what the market says about the rivals, newest first'); ?>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <?php mentionHead(); ?>
+      <tbody><?php mentionRows($listRiv, $f); ?></tbody>
+    </table>
+  </div>
+  <?php pager($f, 'oc', $oRiv, count($listRiv)); ?>
 <?php card_close(); ?>
 
 <?php shell_foot();
