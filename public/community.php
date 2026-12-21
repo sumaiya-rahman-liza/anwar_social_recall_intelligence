@@ -133,7 +133,7 @@ shell_head('Community', 'community.php', ['Intelligence']);
       <?php foreach ($comms as $c):
         $m = max(1, (int)$c['mentions']); ?>
         <tr>
-          <td><strong><?= e((string)$c['name']) ?></strong></td>
+          <td><?php if (!empty($c['url'])): ?><a href="<?= e((string)$c['url']) ?>" target="_blank" rel="noopener"><strong><?= e((string)$c['name']) ?></strong> ↗</a><?php else: ?><strong><?= e((string)$c['name']) ?></strong><?php endif; ?></td>
           <td><?= e((string)$c['platform']) ?></td>
           <td class="n"><?= num($c['members']) ?></td>
           <td class="n"><?= num($c['mentions']) ?></td>

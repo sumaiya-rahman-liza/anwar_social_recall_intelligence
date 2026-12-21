@@ -110,6 +110,12 @@ shell_head('Reply agent', 'reply.php', ['Action']);
         </div>
       </div>
       <p class="post__body"><?= e((string)$current['body']) ?></p>
+      <?php if (!empty($current['url'])): ?>
+        <p style="margin:6px 0 0"><a href="<?= e((string)$current['url']) ?>" target="_blank"
+           rel="noopener">Open the live comment ↗</a>
+           <span class="muted" style="font-size:11px">— always read it in place before replying;
+           the thread may have moved on since it was collected.</span></p>
+      <?php endif; ?>
       <div class="post__stats">
         <span><?= num($current['likes']) ?> reactions</span>
         <span><?= num($current['comments_n']) ?> comments</span>

@@ -94,7 +94,7 @@ shell_head('Influencers', 'influencers.php', ['Monitor']);
       <tbody>
       <?php foreach (array_slice($critics, 0, 8) as $v): ?>
         <tr>
-          <td><strong><?= e((string)$v['author']) ?></strong></td>
+          <td><?php if (!empty($v['last_url'])): ?><a href="<?= e((string)$v['last_url']) ?>" target="_blank" rel="noopener"><strong><?= e((string)$v['author']) ?></strong> ↗</a><?php else: ?><strong><?= e((string)$v['author']) ?></strong><?php endif; ?></td>
           <td class="muted" style="font-family:var(--mono);font-size:11.5px"><?= e((string)$v['author_handle']) ?></td>
           <td><?= e((string)$v['platform']) ?></td>
           <td class="n"><?= num($v['followers']) ?></td>
@@ -124,7 +124,7 @@ shell_head('Influencers', 'influencers.php', ['Monitor']);
         $lean = (int)$v['neg'] > (int)$v['pos'] ? 'NEG' : ((int)$v['pos'] > (int)$v['neg'] ? 'POS' : 'NEU');
         $reg = $byHandle[(string)$v['author_handle']] ?? null; ?>
         <tr>
-          <td><strong><?= e((string)$v['author']) ?></strong></td>
+          <td><?php if (!empty($v['last_url'])): ?><a href="<?= e((string)$v['last_url']) ?>" target="_blank" rel="noopener"><strong><?= e((string)$v['author']) ?></strong> ↗</a><?php else: ?><strong><?= e((string)$v['author']) ?></strong><?php endif; ?></td>
           <td class="muted" style="font-family:var(--mono);font-size:11.5px"><?= e((string)$v['author_handle']) ?></td>
           <td><?= e((string)$v['platform']) ?></td>
           <td><span class="pill"><?= $tier ?></span></td>

@@ -71,7 +71,7 @@ shell_head('Opportunities', 'opportunities.php', ['Action']);
       <?php foreach ($cols[$status] as $o): ?>
         <article class="kan__card">
           <div class="kan__kind"><?= e(ucfirst(strtolower((string)$o['kind']))) ?> on <?= e((string)$o['platform']) ?></div>
-          <h3 class="kan__t"><?= e((string)$o['title']) ?></h3>
+          <h3 class="kan__t"><?php if (!empty($o['source_url'])): ?><a href="<?= e((string)$o['source_url']) ?>" target="_blank" rel="noopener"><?= e((string)$o['title']) ?> ↗</a><?php else: ?><?= e((string)$o['title']) ?><?php endif; ?></h3>
           <p class="kan__b"><?= e((string)$o['body']) ?></p>
           <div class="kan__meta">
             <?php if ($o['brand_name']): ?><span class="pill"><?= e((string)$o['brand_name']) ?></span><?php endif; ?>
@@ -112,7 +112,7 @@ shell_head('Opportunities', 'opportunities.php', ['Action']);
   <div class="tbl-wrap">
     <table class="tbl">
       <thead><tr><th>Status</th><th>Kind</th><th>Opportunity</th><th>Brand</th>
-                 <th>Risk</th><th>Relevance</th><th>Assigned</th><th>Created</th></tr></thead>
+                 <th>Risk</th><th>Relevance</th><th>Assigned</th><th>Created</th><th>Proof</th></tr></thead>
       <tbody>
       <?php foreach ($meta as $status => [$label, $colour]): ?>
         <?php foreach ($cols[$status] as $o): ?>
@@ -126,6 +126,7 @@ shell_head('Opportunities', 'opportunities.php', ['Action']);
             <td><?= e(ucfirst(strtolower((string)$o['relevance']))) ?></td>
             <td style="font-size:12px"><?= e((string)$o['assigned_to']) ?: '—' ?></td>
             <td class="muted" style="font-size:11.5px"><?= e(date('d M', strtotime((string)$o['created_at']))) ?></td>
+            <td><?= evidenceLink($o['source_url'] ?? null) ?></td>
           </tr>
         <?php endforeach; ?>
       <?php endforeach; ?>

@@ -41,7 +41,7 @@ shell_head('Trends', 'trends.php', ['Intelligence']);
         <tbody>
         <?php foreach ($hashtags as $h): ?>
           <tr>
-            <td><strong><?= e((string)$h['tag']) ?></strong></td>
+            <td><a href="search.php?tab=new&prefill=<?= rawurlencode((string)$h['tag']) ?>"><strong><?= e((string)$h['tag']) ?></strong></a></td>
             <td><?= sentimentPill((string)$h['sentiment']) ?></td>
             <td class="n"><?= num($h['n']) ?></td>
             <td class="n"><?= pct($h['pct']) ?></td>

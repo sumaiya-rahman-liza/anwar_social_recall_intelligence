@@ -136,7 +136,7 @@ shell_head('Quick search', 'search.php');
       </div>
       <div class="field">
         <label for="tm">What would you like to search?</label>
-        <textarea id="tm" name="terms" placeholder="One term per line, e.g.&#10;Anwar Ispat&#10;রড&#10;#cement"></textarea>
+        <textarea id="tm" name="terms" placeholder="One term per line, e.g.&#10;Anwar Ispat&#10;রড&#10;#cement"><?= e((string)($_GET['prefill'] ?? '')) ?></textarea>
         <small>Up to 10 terms. Bangla and English both work.</small>
       </div>
       <button class="btn" type="submit" style="width:100%">Search</button>
@@ -162,7 +162,7 @@ shell_head('Quick search', 'search.php');
         <?php else: ?>
         <div class="tbl-wrap">
           <table class="tbl">
-            <thead><tr><th>When</th><th>Brand</th><th>Who</th><th>Text</th><th>Where</th><th>Tone</th><th class="n">Eng.</th></tr></thead>
+            <thead><tr><th>When</th><th>Brand</th><th>Who</th><th>Text</th><th>Where</th><th>Tone</th><th class="n">Eng.</th><th>Proof</th></tr></thead>
             <tbody>
             <?php foreach ($results as $r): ?>
               <tr>
@@ -175,6 +175,7 @@ shell_head('Quick search', 'search.php');
                 </td>
                 <td><?= sentimentPill($r['sentiment'] ?? null) ?></td>
                 <td class="n"><?= num($r['engagement']) ?></td>
+                <td><?= evidenceLink($r['url'] ?? null, 'Open', $r['parent_url'] ?? null) ?></td>
               </tr>
             <?php endforeach; ?>
             </tbody>

@@ -482,7 +482,10 @@ final class Insights
                     MAX(m.author_followers) followers,
                     COUNT(*) conversations,
                     SUM(COALESCE(m.engagement,0)) engagement,
-                    SUM(m.sentiment='POS') pos, SUM(m.sentiment='NEG') neg
+                    SUM(m.sentiment='POS') pos, SUM(m.sentiment='NEG') neg,
+                    -- the voice's latest mention, so the row can open
+                    -- the place it was actually heard
+                    SUBSTRING_INDEX(MAX(CONCAT(m.said_at, '~~', COALESCE(m.url,''))), '~~', -1) AS last_url
                FROM sl_mention m
               WHERE m.author_handle <> '' $w
               GROUP BY m.author_handle, m.author, m.platform
