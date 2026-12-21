@@ -46,8 +46,8 @@ final class MktBridgeCollector extends Collector
     /**
      * Which staff id signs in for which marketing-app sbu.
      *
-     * The marketing app binds each staff login to ONE sbu -- 16371 can
-     * open A1 Polymer and nothing else -- so a single credential swept
+     * The marketing app binds each staff login to ONE sbu -- unit 1's id can
+     * open A1 Polymer's section and nothing else -- so a single credential swept
      * one unit and silently skipped the rest. MKT_BRIDGE_IDS carries
      * the map ("1:ID1,2:ID2,3:ID3,4:ID4"), one password for
      * all, which is how those accounts are actually set up.
