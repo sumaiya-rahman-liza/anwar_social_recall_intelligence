@@ -33,6 +33,7 @@ require __DIR__ . '/Core/Env.php';
 require __DIR__ . '/Core/Db.php';
 require __DIR__ . '/Core/Crypto.php';
 require __DIR__ . '/Core/Http.php';
+require __DIR__ . '/Core/GoogleToken.php';
 require __DIR__ . '/Core/Auth.php';
 require __DIR__ . '/Core/Unit.php';
 require __DIR__ . '/Templates/Chart.php';

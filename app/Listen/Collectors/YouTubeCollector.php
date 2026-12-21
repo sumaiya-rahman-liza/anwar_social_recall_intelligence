@@ -59,7 +59,12 @@ final class YouTubeCollector extends Collector
 
     public function platform(): string { return 'YOUTUBE'; }
 
-    public function ready(): bool { return $this->key() !== null; }
+    public function ready(): bool
+    {
+        // An API key or an OAuth refresh token: same endpoints, same
+        // quota, either credential will do.
+        return $this->key() !== null || GoogleToken::available();
+    }
 
     public function blockedReason(): string
     {
@@ -93,8 +98,13 @@ final class YouTubeCollector extends Collector
 
     private function call(string $path, array $params): array
     {
-        $params['key'] = $this->key();
-        return Http::get(Http::url(self::BASE . '/' . ltrim($path, '/'), $params));
+        $headers = [];
+        if ($this->key() !== null) {
+            $params['key'] = $this->key();
+        } elseif (($tok = GoogleToken::accessToken()) !== null) {
+            $headers[] = 'Authorization: Bearer ' . $tok;
+        }
+        return Http::get(Http::url(self::BASE . '/' . ltrim($path, '/'), $params), $headers);
     }
 
     /* ============================================================
