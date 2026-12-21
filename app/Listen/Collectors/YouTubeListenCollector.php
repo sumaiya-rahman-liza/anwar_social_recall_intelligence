@@ -305,7 +305,12 @@ final class YouTubeListenCollector extends Collector
                   JOIN sl_channel c ON c.id = ct.channel_id
                   JOIN sl_brand   b ON b.id = c.brand_id
                  WHERE ct.platform = 'YOUTUBE'
-                   AND ct.published_at >= (CURDATE() - INTERVAL ? DAY)";
+                   AND ct.published_at >= (CURDATE() - INTERVAL ? DAY)
+                   -- A video id has a fixed shape; demo rows (demo_post_*)
+                   -- do not have it, and asking YouTube about them spent
+                   -- real quota on guaranteed 404s -- 15 of 25 comment
+                   -- lookups in one sweep were burned on furniture.
+                   AND ct.ext_id REGEXP '^[A-Za-z0-9_-]{11}$'";
         $args = [$days];
         if ($sbuId !== null) {
             $sql .= " AND (b.sbu_id = ? OR EXISTS (
