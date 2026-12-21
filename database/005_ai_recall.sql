@@ -73,7 +73,7 @@ INSERT INTO sl_ai_engine (code, name, kind, endpoint, model, browses, accent, so
  -- model family (Llama) rather than another frontier lab -- which
  -- makes it a genuinely different opinion rather than a second vote
  -- from the same training data.
- ('cloudflare', 'Llama (Cloudflare)','CLOUDFLARE', 'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', 0, '#f6821f', 7);
+ ('cloudflare', 'Llama (Cloudflare)','CLOUDFLARE', 'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run', '@cf/meta/llama-4-scout-17b-16e-instruct', 0, '#f6821f', 7);
 
 
 -- ------------------------------------------------------------
