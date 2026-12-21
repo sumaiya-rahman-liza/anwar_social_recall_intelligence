@@ -237,6 +237,17 @@ final class YouTubeListenCollector extends Collector
             // fastest way to lose a reader's trust in the whole portal.
             if (!self::mentions($body, $term)) continue;
 
+            // A name match is not an identity for ordinary words. The
+            // search for "Woodland" returned shoes, "Shyamoli" a bus
+            // line and "Morium" a vlogger -- each contains the term and
+            // none sells building materials. A short term that is not an
+            // Anwar name must also show the brand's own industry in the
+            // title or description, in English or Bangla, before the
+            // video becomes a mention. Multi-word brand names carry
+            // their own context and pass as before.
+            if ($this->needsIndustryContext($term)
+                && !$this->hasIndustryContext($body, $brandId)) continue;
+
             $st = $statsById[$vid] ?? [];
             $likes = self::n($st['likeCount'] ?? null);
             $cmts  = self::n($st['commentCount'] ?? null);
@@ -415,6 +426,58 @@ final class YouTubeListenCollector extends Collector
      * URL rather than asserted, so a bug that loses the link
      * downgrades the row instead of lying about it.
      */
+    /** One ordinary word proves nothing; "Anwar Ispat" proves itself. */
+    private function needsIndustryContext(string $term): bool
+    {
+        if (stripos($term, 'anwar') !== false) return false;
+        return count(preg_split('/\s+/u', trim($term)) ?: []) < 2;
+    }
+
+    /** @var array<int, string[]> industry words per brand, per run */
+    private array $ctxWords = [];
+
+    private function hasIndustryContext(string $body, int $brandId): bool
+    {
+        if (!isset($this->ctxWords[$brandId])) {
+            $markets = mb_strtolower((string)Db::one(
+                "SELECT GROUP_CONCAT(m.name SEPARATOR '|') FROM sl_brand_market bm
+                   JOIN sl_market m ON m.id = bm.market_id WHERE bm.brand_id = ?",
+                [$brandId], ''));
+            // English and Bangla both: the search runs with
+            // relevanceLanguage=bn and most titles are Bangla.
+            $map = [
+                'cement'  => ['cement', 'concrete', 'সিমেন্ট', 'কংক্রিট'],
+                'sheet'   => ['sheet', 'roof', 'galvani', 'শিট', 'টিন', 'ঢেউটিন', 'ছাউনি'],
+                'roof'    => ['sheet', 'roof', 'galvani', 'শিট', 'টিন', 'ঢেউটিন', 'ছাউনি'],
+                'pipe'    => ['pipe', 'upvc', 'pvc', 'পাইপ'],
+                'fitting' => ['pipe', 'upvc', 'pvc', 'পাইপ', 'ফিটিংস'],
+                'rebar'   => ['steel', 'rod', 'rebar', 'tmt', 'ispat', 'রড', 'ইস্পাত', 'স্টিল'],
+                'rod'     => ['steel', 'rod', 'rebar', 'tmt', 'ispat', 'রড', 'ইস্পাত', 'স্টিল'],
+                'steel'   => ['steel', 'rod', 'rebar', 'tmt', 'ispat', 'রড', 'ইস্পাত', 'স্টিল'],
+                'pump'    => ['pump', 'পাম্প'],
+                'tank'    => ['tank', 'water', 'ট্যাংক', 'পানি'],
+                'polymer' => ['polymer', 'plastic', 'pvc', 'pipe', 'প্লাস্টিক', 'পাইপ'],
+                'plastic' => ['polymer', 'plastic', 'pvc', 'প্লাস্টিক'],
+                'door'    => ['door', 'upvc', 'দরজা'],
+                'sanitary'=> ['sanitary', 'bathroom', 'স্যানিটারি', 'বাথরুম'],
+            ];
+            $words = [];
+            foreach ($map as $needle => $list) {
+                if (str_contains($markets, $needle)) $words = array_merge($words, $list);
+            }
+            if ($words === []) {
+                $words = ['cement', 'steel', 'rod', 'pipe', 'sheet', 'construction',
+                          'সিমেন্ট', 'রড', 'পাইপ', 'শিট', 'ইস্পাত', 'নির্মাণ'];
+            }
+            $this->ctxWords[$brandId] = array_values(array_unique($words));
+        }
+        $lb = mb_strtolower($body);
+        foreach ($this->ctxWords[$brandId] as $w) {
+            if (str_contains($lb, $w)) return true;
+        }
+        return false;
+    }
+
     protected function saveMention(array $m): void
     {
         $url = trim((string)($m['url'] ?? ''));
