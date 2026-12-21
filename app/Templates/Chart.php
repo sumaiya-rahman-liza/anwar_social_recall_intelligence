@@ -144,6 +144,68 @@ final class Chart
     public static function line(array $labels, array $series, array $opt = []): string
     {
         $labels = array_values($labels);
+
+        // Start the line where the data starts.
+        //
+        // The year window plots 365 days whatever the feeds held, and
+        // collection began in autumn -- so every time chart opened with
+        // nine months of dead axis and the real story crushed into the
+        // right-hand tenth. Leading days on which EVERY series is null
+        // or zero are trimmed (a short run-in is kept so the first
+        // point has context); interior gaps and the trailing edge are
+        // untouched, because a quiet week inside the data IS the data.
+        // Pass trim => false to keep the full window.
+        if (($opt['trim'] ?? true) && count($labels) > 20) {
+            // The story starts where the data becomes SUSTAINED, not
+            // where the first lonely spike sits. Peak- and sum-based
+            // rules both misfired -- a two-mention January day pinned
+            // the volume chart eleven months left of the data, and an
+            // NPS chart (bounded score, big values on any day) pinned
+            // itself on one early stray. Presence is the one signal
+            // that means the same thing on every chart: a day counts
+            // as having data when any series is material that day,
+            // and the axis begins at the first day whose next thirty
+            // days contain at least five such days.
+            $n0 = count($labels);
+            // A day has data when some series is both present AND
+            // material -- at least 5% of the chart's own peak. Without
+            // the floor, a month of single-mention days reads as
+            // sustained and the trim never fires.
+            $peak = 0.0;
+            foreach ($series as $s) {
+                foreach ($s['points'] as $p) {
+                    if ($p !== null) $peak = max($peak, abs((float)$p));
+                }
+            }
+            $floor = max(1.0, $peak * 0.05);
+            $has = array_fill(0, $n0, false);
+            foreach ($series as $s) {
+                foreach ($s['points'] as $i => $p) {
+                    if ($p !== null && abs((float)$p) >= $floor) $has[$i] = true;
+                }
+            }
+            $dense = 0;
+            for ($i = 0; $i < min(30, $n0); $i++) $dense += $has[$i] ? 1 : 0;
+            $first = null;
+            for ($i = 0; $i < $n0; $i++) {
+                if ($has[$i] && $dense >= 5) { $first = $i; break; }
+                $dense -= $has[$i] ? 1 : 0;
+                $j = $i + 30;
+                if ($j < $n0) $dense += $has[$j] ? 1 : 0;
+            }
+            if ($first !== null && $first > 6) {
+                // A short run-in stays so the first point has context,
+                // and at least ten points always remain drawable.
+                $cut = min($first - 3, $n0 - 10);
+                if ($cut > 0) {
+                    $labels = array_values(array_slice($labels, $cut));
+                    foreach ($series as $k => $s) {
+                        $series[$k]['points'] = array_values(array_slice($s['points'], $cut));
+                    }
+                }
+            }
+        }
+
         $n = count($labels);
         if ($n < 2 || !$series) return self::empty();
 
