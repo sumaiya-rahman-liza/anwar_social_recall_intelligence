@@ -74,6 +74,12 @@ services:
       # Optional per-engine model overrides (AI_MODEL_<CODE>), read by
       # AiEngine. Providers retire models faster than a deploy cycle.
       AI_MODEL_GEMINI: ${AI_MODEL_GEMINI:-}
+      # The Facebook bridge: a staff login on the marketing app, which
+      # holds the Page tokens and serves measured reach per post.
+      MKT_BRIDGE_URL: ${MKT_BRIDGE_URL:-https://mkt.a1polymer.net}
+      MKT_BRIDGE_IDS: ${MKT_BRIDGE_IDS:-}
+      MKT_BRIDGE_ID: ${MKT_BRIDGE_ID:-}
+      MKT_BRIDGE_PASS: ${MKT_BRIDGE_PASS:-}
     volumes:
       - app_storage:/var/www/html/storage
     ports:

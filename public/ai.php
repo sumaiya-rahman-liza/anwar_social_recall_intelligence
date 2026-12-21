@@ -105,6 +105,48 @@ aiNav('ai.php', $audit);
   <?php card_close(); ?>
 </div>
 
+<?php
+// Engine by engine: the engines genuinely diverge, and divergence says
+// which one's training data knows the brand -- i.e. where GEO effort
+// lands first. "Any Anwar" matches the headline; "own brand" is this
+// unit's brands alone, kept beside it so the stricter figure never
+// disappears into the kinder one.
+$eng = AiRecall::byEngine((int)$audit['id']);
+if ($eng): ?>
+<?php card_open('Engine by engine — ours vs others', 'who each answer engine reaches for'); ?>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr>
+        <th>Engine</th><th class="n">Answers</th>
+        <th class="n">Named any Anwar</th><th class="n">Named <?= e(Unit::name()) ?></th>
+        <th class="n">Recommended us</th><th>Most named rival</th>
+      </tr></thead>
+      <tbody>
+      <?php foreach ($eng as $r):
+        $tot = max(1, (int)$r['answers']); ?>
+        <tr>
+          <td><strong><?= e((string)$r['name']) ?></strong></td>
+          <td class="n"><?= (int)$r['answers'] ?></td>
+          <td class="n"><strong><?= (int)$r['ours'] ?></strong>
+              <span class="muted">(<?= pct(round(100 * (int)$r['ours'] / $tot, 1)) ?>)</span></td>
+          <td class="n"><?= (int)$r['ours_unit'] ?>
+              <span class="muted">(<?= pct(round(100 * (int)$r['ours_unit'] / $tot, 1)) ?>)</span></td>
+          <td class="n"><?= (int)$r['ours_rec'] ?: '—' ?></td>
+          <td><?= $r['top_rival'] === null ? '—'
+                : e((string)$r['top_rival']) . ' <span class="muted">(' . (int)$r['top_rival_n']
+                  . ' of ' . (int)$r['answers'] . ')</span>' ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted" style="font-size:11.5px;margin-top:8px">
+    "Named any Anwar" counts every Anwar Group brand and is the headline figure.
+    "Named <?= e(Unit::name()) ?>" counts this unit's own brands alone — the stricter read.
+  </p>
+<?php card_close(); ?>
+<?php endif; ?>
+
 <?php card_open('Every company in this audit', 'the authoritative table'); ?>
   <div class="tbl-wrap">
     <table class="tbl">

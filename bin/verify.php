@@ -96,8 +96,10 @@ check('named_ours agrees with the mention rows',
     $one("SELECT COUNT(*) FROM sl_ai_answer a
            WHERE a.ok=1 AND a.named_ours <> (
              SELECT IF(COUNT(*)>0,1,0) FROM sl_ai_brand_mention m
-              WHERE m.answer_id=a.id AND m.is_ours=1)") === 0,
-    'The headline figure is computed from named_ours; if it disagrees with the detail, the two screens disagree.');
+               JOIN sl_brand b ON b.id = m.brand_id
+              WHERE m.answer_id=a.id AND b.kind='OWN')") === 0,
+    'The headline figure is computed from named_ours; if it disagrees with the detail, the two screens disagree. '
+    . 'named_ours counts ANY Anwar brand (group-wide); m.is_ours stays unit-scoped for the pills.');
 
 check('named_any agrees with the mention rows',
     $one("SELECT COUNT(*) FROM sl_ai_answer a

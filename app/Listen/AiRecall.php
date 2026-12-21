@@ -807,18 +807,27 @@ final class AiRecall
                     [$unit, $auditId, $unit]);
             }
 
-            // named_ours is "did this answer name any brand that is ours
-            // in this audit" -- recomputed from the mentions just fixed,
-            // never carried over.
+            // named_ours is "did this answer name ANY Anwar brand" --
+            // group-wide, not unit-scoped, and this is a decision, not
+            // an accident. Cement Sheet's roofing audit had six answers
+            // naming Anwar companies -- Galvanizing, Ispat, Cement --
+            // and a unit-scoped definition scored every one as an
+            // absence, so the unit read 0% while the group was plainly
+            // on the page. The per-brand split stays visible on the
+            // Competitors tab (the "you"/"Anwar Group" pills come from
+            // m.is_ours, which stays unit-scoped); only the headline
+            // counts the family.
             $touched['answers'] += Db::run(
                 "UPDATE sl_ai_answer a
                     SET a.named_ours = EXISTS (
                           SELECT 1 FROM sl_ai_brand_mention m
-                           WHERE m.answer_id = a.id AND m.is_ours = 1)
+                            JOIN sl_brand b ON b.id = m.brand_id
+                           WHERE m.answer_id = a.id AND b.kind = 'OWN')
                   WHERE a.audit_id = ?
                     AND a.named_ours <> EXISTS (
                           SELECT 1 FROM sl_ai_brand_mention m
-                           WHERE m.answer_id = a.id AND m.is_ours = 1)", [$auditId]);
+                            JOIN sl_brand b ON b.id = m.brand_id
+                           WHERE m.answer_id = a.id AND b.kind = 'OWN')", [$auditId]);
 
             // The headline: answers naming us over answers that came
             // back at all. Counted on answers rather than on mentions so
@@ -905,6 +914,58 @@ final class AiRecall
         // ownership has to be re-decided after it, never before.
         self::reclassify();
         return $out;
+    }
+
+    /**
+     * One row per engine: us against the rest, per answer engine.
+     *
+     * "How much does OpenAI suggest us versus Gemini" is a different
+     * question from the audit total, and the engines genuinely diverge
+     * -- DeepSeek named Anwar Ispat in five of six rebar answers while
+     * Cloudflare's Llama never did once. Divergence is a finding: it
+     * says which engine's training data knows the brand, and therefore
+     * where GEO effort lands first.
+     *
+     * `ours` is group-wide (any Anwar brand), matching the headline;
+     * `ours_unit` is the audited unit's own brands alone, kept beside
+     * it so the stricter figure never disappears into the kinder one.
+     *
+     * @return array<array{engine:string, name:string, answers:int, ours:int,
+     *                     ours_unit:int, ours_rec:int, top_rival:?string, top_rival_n:int}>
+     */
+    public static function byEngine(int $auditId): array
+    {
+        $rows = Db::rows(
+            "SELECT a.engine,
+                    COUNT(*) AS answers,
+                    SUM(a.named_ours) AS ours,
+                    SUM(EXISTS (SELECT 1 FROM sl_ai_brand_mention m
+                                 WHERE m.answer_id = a.id AND m.is_ours = 1)) AS ours_unit,
+                    SUM(EXISTS (SELECT 1 FROM sl_ai_brand_mention m
+                                  JOIN sl_brand b ON b.id = m.brand_id
+                                 WHERE m.answer_id = a.id AND b.kind = 'OWN'
+                                   AND m.stance = 'RECOMMENDED')) AS ours_rec
+               FROM sl_ai_answer a
+              WHERE a.audit_id = ? AND a.ok = 1
+              GROUP BY a.engine ORDER BY a.engine", [$auditId]);
+
+        $names = [];
+        foreach (AiEngine::all() as $e) $names[(string)$e['code']] = (string)$e['name'];
+
+        foreach ($rows as $i => $r) {
+            $top = Db::row(
+                "SELECT m.brand_name, COUNT(DISTINCT m.answer_id) n
+                   FROM sl_ai_brand_mention m
+                   JOIN sl_ai_answer a ON a.id = m.answer_id
+                   JOIN sl_brand b ON b.id = m.brand_id
+                  WHERE m.audit_id = ? AND a.engine = ? AND b.kind = 'COMPETITOR'
+                  GROUP BY m.brand_id, m.brand_name
+                  ORDER BY n DESC LIMIT 1", [$auditId, (string)$r['engine']]);
+            $rows[$i]['name']        = $names[(string)$r['engine']] ?? (string)$r['engine'];
+            $rows[$i]['top_rival']   = $top['brand_name'] ?? null;
+            $rows[$i]['top_rival_n'] = (int)($top['n'] ?? 0);
+        }
+        return $rows;
     }
 
     /** Brands named in one answer. */

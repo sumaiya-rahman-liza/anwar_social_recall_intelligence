@@ -234,7 +234,8 @@ const SL_NAV = [
                           ['ai-audits.php', 'Audits', 'doc']],
     'Action'          => [['alerts.php', 'Alarms', 'bell'], ['opportunities.php', 'Opportunities', 'bolt'],
                           ['reply.php', 'Reply agent', 'reply'], ['briefs.php', 'Briefs', 'brief'],
-                          ['channels.php', 'Channels', 'link'], ['setup.php', 'Setup', 'cog']],
+                          ['channels.php', 'Channels', 'link'], ['setup.php', 'Setup', 'cog'],
+                          ['references.php', 'References', 'doc']],
 ];
 
 /**
