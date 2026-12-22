@@ -67,6 +67,19 @@ foreach ($rivals as $r) { $rTot['posts'] += (int)$r['posts']; $rTot['engagement'
 $oTot = ['posts' => 0, 'engagement' => 0];
 foreach ($ours as $r) { $oTot['posts'] += (int)$r['posts']; $oTot['engagement'] += (int)$r['engagement']; }
 
+// How many rows the permalink filter hid. The filter is right -- a row
+// that cannot open on the platform is not evidence -- but hiding rows
+// without saying so reads as "nobody posted", which is a different claim.
+$hidden = (int)Db::one(
+    "SELECT COUNT(DISTINCT ct.id)
+       FROM sl_content ct
+       JOIN sl_channel c ON c.id = ct.channel_id
+       JOIN sl_brand b   ON b.id = c.brand_id
+      WHERE b.status = 'ACTIVE' AND ct.permalink = ''
+        AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
+        AND $unitSql $platSql",
+    array_merge([$f['from'], $f['to']], $unitArgs, $platArgs), 0);
+
 $o = max(0, (int)($_GET['o'] ?? 0));
 $posts = Db::rows(
     "SELECT ct.*, b.name AS brand,
@@ -92,7 +105,8 @@ shell_head('Competitor posts', 'competitor-posts.php', ['Social · Monitor']);
 
 <?php filterBar($f); ?>
 
-<?php notice('<strong>Coverage:</strong> competitor YouTube is collected completely. '
+<?php notice('<strong>Coverage:</strong> competitor YouTube is collected completely with an '
+  . 'API key; without one, the public feed still brings each channel\'s latest ~15 videos. '
   . 'Competitor <strong>Facebook cannot be collected by anyone</strong> without Meta\'s '
   . 'Page Public Content Access approval — an empty Facebook column is Meta\'s rule, not '
   . 'rival silence. Our own Facebook comes from our Pages and is unaffected.', 'info'); ?>
@@ -146,8 +160,69 @@ shell_head('Competitor posts', 'competitor-posts.php', ['Social · Monitor']);
   <p class="muted" style="font-size:11.5px;margin:10px 0 0">
     YouTube views are a measured reach for everyone — that is why YouTube is the backbone of
     competitor comparison. Facebook rival rows will appear here the day Meta approval lands.
+    <?php if ($hidden > 0): ?>
+      <br><?= num($hidden) ?> post(s) in this window carry no link to a live post (seeded or
+      hand-entered rows) and are left out — every row shown here must open on the platform.
+    <?php endif; ?>
   </p>
 <?php card_close(); ?>
+
+<?php
+/*
+ * Posting rhythm and format mix -- how often each brand publishes and
+ * in what form. "They post three Shorts a week and we post one long
+ * video a month" is a strategy finding that a totals table hides.
+ */
+$fmtRows = Db::rows(
+    "SELECT b.id, b.name, b.kind AS whose,
+            COALESCE(NULLIF(ct.kind, ''), 'post') AS fmt,
+            COUNT(DISTINCT ct.id) AS n
+       FROM sl_content ct
+       JOIN sl_channel c ON c.id = ct.channel_id
+       JOIN sl_brand b   ON b.id = c.brand_id
+      WHERE b.status = 'ACTIVE' AND $window AND $unitSql $platSql
+      GROUP BY b.id, b.name, b.kind, fmt",
+    array_merge([$f['from'], $f['to']], $unitArgs, $platArgs));
+
+if ($fmtRows):
+    $weeks = max(1.0, (strtotime((string)$f['to']) - strtotime((string)$f['from'])) / 604800);
+
+    // One colour per format, stable across every bar.
+    $fmtNames = array_values(array_unique(array_column($fmtRows, 'fmt')));
+    $fmtColour = [];
+    foreach ($fmtNames as $i => $k) $fmtColour[$k] = Chart::SERIES[$i % count(Chart::SERIES)];
+
+    $byBrand = [];
+    foreach ($fmtRows as $r) {
+        $id = (int)$r['id'];
+        $byBrand[$id] ??= ['name' => (string)$r['name'], 'own' => $r['whose'] === 'OWN',
+                           'total' => 0, 'mix' => []];
+        $byBrand[$id]['mix'][(string)$r['fmt']] = (int)$r['n'];
+        $byBrand[$id]['total'] += (int)$r['n'];
+    }
+    // Ours first as the benchmark, then by output.
+    usort($byBrand, static fn($a, $b) => [$b['own'], $b['total']] <=> [$a['own'], $a['total']]);
+
+    card_open('Posting rhythm and format mix',
+        'how often each brand publishes, and in what form — ours first as the benchmark');
+    echo Chart::stackedBars(array_map(static function ($b) use ($fmtColour, $weeks) {
+        $segments = [];
+        foreach ($b['mix'] as $fmt => $n) $segments[] = [$n, $fmtColour[$fmt], ucfirst($fmt)];
+        return [
+            'label'    => $b['name'] . ($b['own'] ? ' (ours)' : ''),
+            'segments' => $segments,
+            'note'     => $b['total'] . ' post(s) · ' . number_format($b['total'] / $weeks, 1) . '/wk',
+        ];
+    }, array_slice($byBrand, 0, 14)), ['percent' => true]);
+    echo Chart::legend(array_map(static fn($k) => [
+        'name' => ucfirst($k), 'colour' => $fmtColour[$k],
+    ], $fmtNames));
+    echo '<p class="muted" style="font-size:11.5px;margin-top:10px">'
+       . 'Counted on the same window and filters as the table above. A rival whose mix is all '
+       . 'Shorts while ours is long-form is competing for a different buyer moment — that is a '
+       . 'planning signal, not a vanity count.</p>';
+    card_close();
+endif; ?>
 
 <?php card_open('Their recent posts', 'newest first, every one opens on the platform'); ?>
   <div class="tbl-wrap">

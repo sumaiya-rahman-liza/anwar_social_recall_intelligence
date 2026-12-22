@@ -43,6 +43,7 @@ function aiNav(string $active, ?array $audit): void
     $tabs = [
         'ai.php'            => 'Visibility',
         'ai-competitors.php'=> 'Competitors',
+        'ai-gaps.php'       => 'Gaps',
         'ai-prompts.php'    => 'Questions',
         'ai-answers.php'    => 'Answers',
         'ai-citations.php'  => 'Citations',
