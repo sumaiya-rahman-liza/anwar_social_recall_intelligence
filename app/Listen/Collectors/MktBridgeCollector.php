@@ -92,10 +92,29 @@ final class MktBridgeCollector extends Collector
              . 'every Anwar Page hourly; this collector copies its numbers so both systems agree.';
     }
 
-    /** @param array $channel unused -- the sweep is per unit, not per channel */
+    /** The sweep is per unit, not per channel -- see collect(). */
+    private bool $swept = false;
+
+    /**
+     * @param array $channel unused -- the sweep is per unit, not per channel.
+     *
+     * SyncRunner dispatches one collector instance per (platform,
+     * access) and calls collect() once per due channel -- five OWNED
+     * Facebook channels would mean five identical full sweeps against
+     * the marketing app. The first call does the work; the rest
+     * acknowledge it, and noteSync() below is what stops the same
+     * channels coming up due again this run.
+     */
     public function collect(array $channel, int $days = 90): array
     {
+        if ($this->swept) {
+            if (!empty($channel['id'])) BrandRegistry::noteSync((int)$channel['id'], true);
+            return ['ok' => true, 'items' => 0, 'error' => ''];
+        }
+        $this->swept = true;
         $r = $this->sweep($days);
+        if (!empty($channel['id'])) BrandRegistry::noteSync((int)$channel['id'], $r['errors'] === [],
+            implode('; ', $r['errors']));
         return ['ok' => $r['errors'] === [], 'items' => $r['posts'], 'error' => implode('; ', $r['errors'])];
     }
 

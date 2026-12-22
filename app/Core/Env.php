@@ -5,12 +5,20 @@ declare(strict_types=1);
 final class Env
 {
     private static array $vars = [];
-    private static bool $loaded = false;
+    private static array $loaded = [];
 
+    /**
+     * Load one env file. May be called more than once: bootstrap loads
+     * .env and then .env.local as an overlay, because keys kept being
+     * edited in .env.local in the reasonable belief that something read
+     * it, and nothing did. Later files win -- except that an empty
+     * value never erases a populated one, so a templated "KEY=" line
+     * cannot silently kill a real key loaded before it.
+     */
     public static function load(string $path): void
     {
-        if (self::$loaded) return;
-        self::$loaded = true;
+        if (isset(self::$loaded[$path])) return;
+        self::$loaded[$path] = true;
         if (!is_readable($path)) return;
 
         foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
@@ -24,13 +32,19 @@ final class Env
             if (strlen($v) > 1 && ($v[0] === '"' || $v[0] === "'") && $v[-1] === $v[0]) {
                 $v = substr($v, 1, -1);
             }
+            if ($v === '' && (self::$vars[$k] ?? '') !== '') continue;
             self::$vars[$k] = $v;
         }
     }
 
     public static function get(string $key, string $default = ''): string
     {
-        $v = self::$vars[$key] ?? getenv($key);
+        // An empty line in .env ("KEY=") must not shadow a populated
+        // process variable: `??` does not fall through for '', so a
+        // compose-provided key died the moment the same name appeared
+        // blank in the file. Empty means unset, wherever it came from.
+        $v = self::$vars[$key] ?? '';
+        if ($v === '') $v = getenv($key);
         return ($v === false || $v === null || $v === '') ? $default : (string)$v;
     }
 

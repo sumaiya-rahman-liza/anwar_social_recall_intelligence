@@ -11,10 +11,12 @@ declare(strict_types=1);
  * collectors depending on whether we own the Page, and the difference
  * between them is the difference between measured reach and no reach:
  *
- *   FACEBOOK  + OWNED       FacebookOwnCollector     (via aop_mkt)
+ *   FACEBOOK  + OWNED       FacebookOwnCollector     (via aop_mkt),
+ *                           else MktBridgeCollector  (HTTP, cloud host)
  *   FACEBOOK  + PUBLIC_API  FacebookPublicCollector  (off unless PPCA)
  *   INSTAGRAM + any         InstagramCollector
- *   YOUTUBE   + any         YouTubeCollector
+ *   YOUTUBE   + any         YouTubeCollector         (API key/OAuth),
+ *                           else YouTubeFeedCollector (public feed, keyless)
  *   anything  + MANUAL      ManualCollector
  *   anything  + UNRESOLVED  skipped, and counted as a gap
  *
@@ -63,13 +65,55 @@ final class SyncRunner
 
         $c = match (true) {
             $access === 'MANUAL'                           => new ManualCollector($this->runId),
-            $platform === 'YOUTUBE'                        => new YouTubeCollector($this->runId),
+            $platform === 'YOUTUBE'                        => $this->youTube(),
             $platform === 'INSTAGRAM'                      => new InstagramCollector($this->runId),
-            $platform === 'FACEBOOK' && $access === 'OWNED' => new FacebookOwnCollector($this->runId),
+            $platform === 'FACEBOOK' && $access === 'OWNED' => $this->facebookOwned(),
             $platform === 'FACEBOOK'                       => new FacebookPublicCollector($this->runId),
             default                                        => null,
         };
         return $this->collectors[$key] = $c;
+    }
+
+    /**
+     * YouTube with a credential, else the public Atom feed.
+     *
+     * The Data API gives history, comments and search; the feed gives
+     * the latest ~15 videos per channel with no key, no quota and no
+     * approval. A deployment with no key used to collect NOTHING from a
+     * page load even though the free route existed, because the
+     * dispatch table only knew the metered collector -- so every
+     * competitor's YouTube column sat empty for want of a key nobody
+     * had pasted yet. Fifteen fresh videos per rival beats zero.
+     */
+    private function youTube(): Collector
+    {
+        $api = new YouTubeCollector($this->runId);
+        return $api->ready() ? $api : new YouTubeFeedCollector($this->runId);
+    }
+
+    /**
+     * Our own Facebook: the aop_mkt database when reachable, else the
+     * marketing app's HTTP bridge.
+     *
+     * The direct read only works on the office LAN; the cloud host
+     * cannot reach that MySQL, which is the entire reason
+     * MktBridgeCollector exists -- yet it was only wired to
+     * bin/mkt-bridge.php, so a cloud deploy collected no Facebook at
+     * all from catchUp(). That starves ReachModel::calibrate() of
+     * fresh OWNED samples, and every competitor's est_reach quietly
+     * goes stale -- the bridge in the dispatch table is what keeps
+     * competitor reach honest, not just our own numbers current.
+     *
+     * When neither is available the direct collector is returned so
+     * its blockedReason() -- which names the actual obstacle -- is
+     * what the run reports.
+     */
+    private function facebookOwned(): Collector
+    {
+        $own = new FacebookOwnCollector($this->runId);
+        if ($own->ready()) return $own;
+        $bridge = new MktBridgeCollector($this->runId);
+        return $bridge->ready() ? $bridge : $own;
     }
 
     /**
@@ -291,7 +335,9 @@ final class SyncRunner
         $out = [];
         foreach ([
             'YOUTUBE'          => new YouTubeCollector($runId),
+            'YOUTUBE (feed, keyless)' => new YouTubeFeedCollector($runId),
             'FACEBOOK (ours)'  => new FacebookOwnCollector($runId),
+            'FACEBOOK (ours, bridge)' => new MktBridgeCollector($runId),
             'FACEBOOK (rivals)'=> new FacebookPublicCollector($runId),
             'INSTAGRAM'        => new InstagramCollector($runId),
             'MANUAL'           => new ManualCollector($runId),

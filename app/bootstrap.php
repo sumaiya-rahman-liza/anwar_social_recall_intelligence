@@ -58,6 +58,9 @@ require __DIR__ . '/Listen/Collectors/MktBridgeCollector.php';
 require __DIR__ . '/Listen/SyncRunner.php';
 
 Env::load(SL_ROOT . '/.env');
+// Local overrides, if present. Keys kept landing in .env.local and
+// nothing read it; see Env::load() for the layering rules.
+Env::load(SL_ROOT . '/.env.local');
 
 if (!defined('NO_SESSION_REQUEST')) {
     if (session_status() !== PHP_SESSION_ACTIVE) {
