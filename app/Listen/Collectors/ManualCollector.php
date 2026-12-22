@@ -59,6 +59,22 @@ final class ManualCollector extends Collector
     }
 
     /**
+     * "1.2M", "158k" and "1,58,818" (the South Asian grouping) are all
+     * how people actually type counts off a screen; a blank stays
+     * unknown. Shared by record() and recordPost().
+     */
+    public static function parseNum($x): ?int
+    {
+        if ($x === null || $x === '') return null;
+        $s = strtolower(trim(str_replace([',', ' '], '', (string)$x)));
+        if ($s === '') return null;
+        if (preg_match('/^([0-9]*\.?[0-9]+)(k|m)$/', $s, $m)) {
+            return (int)round((float)$m[1] * ($m[2] === 'm' ? 1_000_000 : 1_000));
+        }
+        return is_numeric($s) ? max(0, (int)round((float)$s)) : null;
+    }
+
+    /**
      * Record one month's hand count.
      *
      * @return array{ok:bool, error:string}
@@ -73,17 +89,7 @@ final class ManualCollector extends Collector
             return ['ok' => false, 'error' => 'That date is in the future.'];
         }
 
-        $num = static function ($x): ?int {
-            if ($x === null || $x === '' ) return null;
-            // People type "1.2M", "158k" and "1,58,818" (the South Asian
-            // grouping). All three are accepted; a blank stays unknown.
-            $s = strtolower(trim(str_replace([',', ' '], '', (string)$x)));
-            if ($s === '') return null;
-            if (preg_match('/^([0-9]*\.?[0-9]+)(k|m)$/', $s, $m)) {
-                return (int)round((float)$m[1] * ($m[2] === 'm' ? 1_000_000 : 1_000));
-            }
-            return is_numeric($s) ? max(0, (int)round((float)$s)) : null;
-        };
+        $num = [self::class, 'parseNum'];
 
         $followers = $num($v['followers'] ?? null);
         $posts     = $num($v['posts_30d'] ?? null);
@@ -115,6 +121,86 @@ final class ManualCollector extends Collector
 
         self::mirror($channelId);
         return ['ok' => true, 'error' => ''];
+    }
+
+    /**
+     * Record ONE post somebody is looking at -- the spot-check.
+     *
+     * A staffer opens a rival's public page, sees the latest post and
+     * its visible counts, and types them in with the post's URL. The
+     * row lands in sl_content / sl_content_metric like any collected
+     * post, stamped MANUAL, so Competitor posts, the engagement
+     * comparisons and the reach model all pick it up -- and because it
+     * carries a real permalink, it passes the evidence filter and every
+     * figure can be checked by opening the post.
+     *
+     * The metric snapshot is dated TODAY regardless of when the post
+     * was published: what was typed is what the counter said at the
+     * moment somebody looked, which is exactly what a snapshot means.
+     *
+     * @param array $p url, published_at, kind, text, likes, comments,
+     *                 shares, views, note
+     * @return array{ok:bool, error:string, content_id:int}
+     */
+    public static function recordPost(int $channelId, array $p, ?int $userId): array
+    {
+        $no = static fn(string $e) => ['ok' => false, 'error' => $e, 'content_id' => 0];
+
+        $ch = BrandRegistry::channel($channelId);
+        if (!$ch) return $no('No such channel.');
+
+        $url = trim((string)($p['url'] ?? ''));
+        if (!preg_match('~^https?://[^\s<>"]+$~i', $url) || parse_url($url, PHP_URL_HOST) === null) {
+            return $no('Paste the post\'s full link (it must open the post for the next reader).');
+        }
+
+        $at = strtotime((string)($p['published_at'] ?? ''));
+        if (!$at) return $no('When was it published? Any readable date works.');
+        if ($at > time()) return $no('That publish date is in the future.');
+
+        $likes    = self::parseNum($p['likes'] ?? null);
+        $comments = self::parseNum($p['comments'] ?? null);
+        $shares   = self::parseNum($p['shares'] ?? null);
+        $views    = self::parseNum($p['views'] ?? null);
+        if ($likes === null && $comments === null && $shares === null && $views === null) {
+            return $no('Nothing was filled in. Type at least one count you can see.');
+        }
+
+        $kinds = ['photo', 'video', 'reel', 'link', 'text', 'event', 'offer'];
+        $kind  = strtolower(trim((string)($p['kind'] ?? '')));
+        if (!in_array($kind, $kinds, true)) $kind = 'post';
+
+        $self = new self();
+        $contentId = $self->saveContent($channelId, (string)$ch['platform'], [
+            // Stable id from the URL, so re-entering the same post next
+            // week updates its counts instead of duplicating the row.
+            'ext_id'       => 'manual-' . substr(sha1($url), 0, 32),
+            'published_at' => date('Y-m-d H:i:s', $at),
+            'kind'         => $kind,
+            'title'        => mb_substr(trim((string)($p['text'] ?? '')), 0, 400),
+            'permalink'    => $url,
+        ]);
+        if ($contentId === 0) return $no('The post could not be saved.');
+
+        $self->saveMetric($contentId, date('Y-m-d'), [
+            'likes'    => $likes,
+            'comments' => $comments,
+            'shares'   => $shares,
+            // On a public page the one visible play-count is the video
+            // view counter, so it is stored as both.
+            'views'       => $views,
+            'video_views' => $views,
+        ], 'MANUAL', [
+            'entered_by' => $userId,
+            'note'       => mb_substr(trim((string)($p['note'] ?? '')), 0, 400),
+        ]);
+
+        // A channel somebody is keeping by hand is a tracked channel.
+        if (($ch['access'] ?? '') === 'UNRESOLVED') {
+            Db::run("UPDATE sl_channel SET access = 'MANUAL' WHERE id = ?", [$channelId]);
+        }
+
+        return ['ok' => true, 'error' => '', 'content_id' => $contentId];
     }
 
     /**
