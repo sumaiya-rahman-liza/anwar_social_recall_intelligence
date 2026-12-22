@@ -24,7 +24,12 @@ aiNav('ai-competitors.php', $audit);
 <div class="grid g4">
   <?php
   $lead = $board[0] ?? null;
-  kpi('Your visibility', pct($s['visibility']), '', 'rank ' . (int)$s['rank'] . ' of ' . count($board));
+  kpi('Your visibility', pct($s['visibility_unit']), '',
+      ((int)$s['named_unit'] > 0
+        ? 'rank ' . (int)$s['rank'] . ' of ' . count($board)
+        : 'No answer named ' . e(Unit::name()) . '\'s own brands')
+      . (abs((float)$s['visibility'] - (float)$s['visibility_unit']) >= 0.05
+        ? ' · any Anwar brand: ' . pct($s['visibility']) : ''));
   kpi('Most visible', $lead ? e((string)$lead['brand_name']) : '—', '',
       $lead ? pct($lead['visibility']) . ' of answers named them' : '');
   kpi('Your win rate', pct($s['win_rate']), '',

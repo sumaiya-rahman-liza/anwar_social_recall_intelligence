@@ -12,12 +12,17 @@ $engines = [];
 foreach (AiEngine::all() as $e) $engines[(string)$e['code']] = $e;
 
 /* Visibility over time — the figure worth watching, because a single
-   run is a sample and a trend is a measurement. */
-$labels = []; $points = [];
+   run is a sample and a trend is a measurement. Two lines: the unit's
+   own brands (strict, the headline) and any Anwar brand (the family
+   read the series has always plotted). */
+$labels = []; $points = []; $unitPoints = []; $haveUnit = false;
 foreach (array_reverse($audits) as $a) {
     if ($a['visibility'] === null) continue;
     $labels[] = date('j M', strtotime((string)$a['started_at']));
     $points[] = (float)$a['visibility'];
+    $u = $a['visibility_unit'] ?? null;
+    if ($u !== null) $haveUnit = true;
+    $unitPoints[] = $u === null ? (float)$a['visibility'] : (float)$u;
 }
 
 shell_head('Audits', 'ai-audits.php', ['AI Recall']);
@@ -35,7 +40,11 @@ aiNav('ai-audits.php', $audit);
 
 <?php if (count($points) >= 2): ?>
   <?php card_open('Our visibility over time', 'share of answers naming us, per audit'); ?>
-    <?= Chart::line($labels, [[
+    <?= Chart::line($labels, $haveUnit ? [[
+        'name' => Unit::name() . ' %', 'points' => $unitPoints, 'colour' => Chart::SERIES[0],
+    ], [
+        'name' => 'Any Anwar brand %', 'points' => $points, 'colour' => Chart::SERIES[1],
+    ]] : [[
         'name' => 'Visibility %', 'points' => $points, 'colour' => Chart::SERIES[0],
     ]], ['height' => 280, 'min' => 0]) ?>
   <?php card_close(); ?>
@@ -47,7 +56,7 @@ aiNav('ai-audits.php', $audit);
       <thead><tr>
         <th>Audit</th><th>State</th><th>Run</th><th>Engines</th>
         <th class="n">Questions</th><th class="n">Answers</th>
-        <th class="n">Named us</th><th></th>
+        <th class="n">Named <?= e(Unit::name()) ?></th><th class="n">Any Anwar</th><th></th>
       </tr></thead>
       <tbody>
       <?php foreach ($audits as $a):
@@ -71,17 +80,20 @@ aiNav('ai-audits.php', $audit);
           <td class="n"><?= (int)$a['questions_n'] ?></td>
           <td class="n"><?= (int)$a['answers_n'] ?: '<span class="muted">none yet</span>' ?></td>
           <td class="n">
-            <?php if ($a['visibility'] === null): ?>
-              <span class="muted">not measured</span>
+            <?php if (($a['visibility_unit'] ?? null) === null): ?>
+              <span class="muted"><?= $a['visibility'] === null ? 'not measured' : 'older audit' ?></span>
             <?php else: ?>
-              <strong><?= pct($a['visibility']) ?></strong>
+              <strong><?= pct($a['visibility_unit']) ?></strong>
             <?php endif; ?>
+          </td>
+          <td class="n">
+            <?= $a['visibility'] === null ? '<span class="muted">not measured</span>' : pct($a['visibility']) ?>
           </td>
           <td><a href="ai.php?audit=<?= (int)$a['id'] ?>">Open →</a></td>
         </tr>
       <?php endforeach; ?>
       <?php if (!$audits): ?>
-        <tr><td colspan="8" class="muted">No audit has been run yet.</td></tr>
+        <tr><td colspan="9" class="muted">No audit has been run yet.</td></tr>
       <?php endif; ?>
       </tbody>
     </table>

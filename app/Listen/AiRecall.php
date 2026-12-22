@@ -172,20 +172,53 @@ final class AiRecall
                        WHERE m.answer_id = a.id AND b.kind = 'OWN')
               WHERE a.audit_id = ?", [$auditId]);
 
-        // Visibility: the share of successful answers that named us.
-        $vis = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
-                          FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]);
-        $visibility = (int)($vis['total'] ?? 0) > 0
-            ? round(100 * (int)$vis['ours'] / (int)$vis['total'], 2) : null;
+        // Visibility: the share of successful answers that named us --
+        // both readings, stored side by side (see visibilityPair()).
+        $vis = self::visibilityPair($auditId);
 
         Db::run("UPDATE sl_ai_audit
-                    SET state = ?, answers_n = ?, visibility = ?, finished_at = NOW()
+                    SET state = ?, answers_n = ?, visibility = ?, visibility_unit = ?, finished_at = NOW()
                   WHERE id = ?",
-            [$n > 0 ? 'MEASURED' : 'FAILED', $n, $visibility, $auditId]);
+            [$n > 0 ? 'MEASURED' : 'FAILED', $n, $vis['group'], $vis['unit'], $auditId]);
 
         $out['ok'] = $n > 0;
         $out['answers'] = $n;
         return $out;
+    }
+
+    /**
+     * Both visibility figures for one audit, over ok answers.
+     *
+     * 'group' is the share of answers naming ANY Anwar brand
+     * (sl_ai_answer.named_ours) -- the figure the trend line has always
+     * plotted. 'unit' is the share naming THE AUDITED UNIT'S OWN brands
+     * (sl_ai_brand_mention.is_ours, which reclassify() keeps unit-
+     * scoped). The two exist because they answer different questions:
+     * "is the family on the page" and "is THIS unit on the page" --
+     * and A1 Polymer's screen leading with the first one is how it
+     * showed Anwar Ispat's number as its own. For a group-wide audit
+     * (sbu_id NULL) the two coincide by construction.
+     *
+     * @return array{total:int, ours:int, ours_unit:int, group:?float, unit:?float}
+     */
+    private static function visibilityPair(int $auditId): array
+    {
+        $total = (int)Db::one("SELECT COUNT(*) FROM sl_ai_answer
+                                WHERE audit_id = ? AND ok = 1", [$auditId], 0);
+        if ($total === 0) {
+            return ['total' => 0, 'ours' => 0, 'ours_unit' => 0, 'group' => null, 'unit' => null];
+        }
+        $ours = (int)Db::one("SELECT COUNT(*) FROM sl_ai_answer
+                               WHERE audit_id = ? AND ok = 1 AND named_ours = 1", [$auditId], 0);
+        // Counted on DISTINCT answers, not mentions, so one answer
+        // naming two of the unit's brands stays one answer.
+        $unit = (int)Db::one("SELECT COUNT(DISTINCT m.answer_id)
+                                FROM sl_ai_brand_mention m
+                                JOIN sl_ai_answer a ON a.id = m.answer_id
+                               WHERE m.audit_id = ? AND m.is_ours = 1 AND a.ok = 1", [$auditId], 0);
+        return ['total' => $total, 'ours' => $ours, 'ours_unit' => $unit,
+                'group' => round(100 * $ours / $total, 2),
+                'unit'  => round(100 * $unit / $total, 2)];
     }
 
     /**
@@ -728,6 +761,75 @@ final class AiRecall
         return $rows;
     }
 
+    /**
+     * The gap board: every question sorted into who owns its answer.
+     *
+     * Modelled on the way a buyer actually loses or wins a question,
+     * not on mention counts:
+     *
+     *   WIN           an engine recommended one of this unit's brands
+     *   RIVAL_PICKED  an engine recommended a competitor and never us --
+     *                 the costliest kind of question, because the buyer
+     *                 got a confident answer and it was somebody else
+     *   ABSENT        rivals are named, nobody is recommended, and this
+     *                 unit's brands never appear at all
+     *   OPEN          nobody is recommended and no rival owns it: either
+     *                 we are merely listed, or no company is named.
+     *                 The cheapest wins -- no rival holds the ground yet.
+     *
+     * Scoped to the audited unit via m.is_ours, so A1 Polymer's board
+     * never scores an Anwar Ispat mention as "we are named".
+     *
+     * @return array<array> one row per question, with 'bucket' set
+     */
+    public static function gapBoard(int $auditId): array
+    {
+        $rows = Db::rows(
+            "SELECT q.id, q.text, q.topic, q.intent, q.lang,
+                    COUNT(DISTINCT a.id) AS answers,
+                    SUM(EXISTS(SELECT 1 FROM sl_ai_brand_mention m
+                                WHERE m.answer_id = a.id AND m.is_ours = 1))   AS named_unit,
+                    SUM(EXISTS(SELECT 1 FROM sl_ai_brand_mention m
+                                WHERE m.answer_id = a.id AND m.is_ours = 1
+                                  AND m.stance = 'RECOMMENDED'))               AS our_rec,
+                    SUM(EXISTS(SELECT 1 FROM sl_ai_brand_mention m
+                                 JOIN sl_brand b ON b.id = m.brand_id
+                                WHERE m.answer_id = a.id AND b.kind = 'COMPETITOR'
+                                  AND m.stance = 'RECOMMENDED'))               AS rival_rec,
+                    SUM(EXISTS(SELECT 1 FROM sl_ai_brand_mention m
+                                 JOIN sl_brand b ON b.id = m.brand_id
+                                WHERE m.answer_id = a.id AND b.kind = 'COMPETITOR')) AS rival_named,
+                    (SELECT b2.name
+                       FROM sl_ai_brand_mention m2
+                       JOIN sl_ai_answer a2 ON a2.id = m2.answer_id
+                       JOIN sl_brand b2     ON b2.id = m2.brand_id
+                      WHERE a2.question_id = q.id AND a2.audit_id = ?
+                        AND b2.kind = 'COMPETITOR'
+                      GROUP BY b2.id, b2.name
+                      ORDER BY SUM(m2.stance = 'RECOMMENDED') DESC, COUNT(*) DESC
+                      LIMIT 1) AS top_rival
+               FROM sl_ai_question q
+               JOIN sl_ai_answer a ON a.question_id = q.id AND a.audit_id = ? AND a.ok = 1
+              GROUP BY q.id, q.text, q.topic, q.intent, q.lang",
+            [$auditId, $auditId]);
+
+        foreach ($rows as $i => $r) {
+            $rows[$i]['bucket'] = match (true) {
+                (int)$r['our_rec'] > 0     => 'WIN',
+                (int)$r['rival_rec'] > 0   => 'RIVAL_PICKED',
+                (int)$r['named_unit'] === 0
+                    && (int)$r['rival_named'] > 0 => 'ABSENT',
+                default                    => 'OPEN',
+            };
+        }
+        // Costliest first: the questions a rival owns, then the ones we
+        // are invisible on, then the open ground, then the wins.
+        $order = ['RIVAL_PICKED' => 0, 'ABSENT' => 1, 'OPEN' => 2, 'WIN' => 3];
+        usort($rows, static fn($a, $b) =>
+            [$order[$a['bucket']], -(int)$a['answers']] <=> [$order[$b['bucket']], -(int)$b['answers']]);
+        return $rows;
+    }
+
     /** Per-question performance. */
     public static function prompts(int $auditId): array
     {
@@ -766,7 +868,12 @@ final class AiRecall
 
     public static function answers(int $auditId, string $filter = 'ALL', int $limit = 80): array
     {
-        $sql = "SELECT a.*, q.text AS question, q.topic, q.lang, e.name AS engine_name, e.accent
+        // named_unit: did this answer name the audited unit's own
+        // brands, not just any Anwar brand. The pills need the
+        // distinction or Anwar Ispat reads as "us" on Polymer's screen.
+        $sql = "SELECT a.*, q.text AS question, q.topic, q.lang, e.name AS engine_name, e.accent,
+                       EXISTS (SELECT 1 FROM sl_ai_brand_mention m
+                                WHERE m.answer_id = a.id AND m.is_ours = 1) AS named_unit
                   FROM sl_ai_answer a
                   JOIN sl_ai_question q ON q.id = a.question_id
                   LEFT JOIN sl_ai_engine e ON e.code = a.engine
@@ -849,22 +956,18 @@ final class AiRecall
                             JOIN sl_brand b ON b.id = m.brand_id
                            WHERE m.answer_id = a.id AND b.kind = 'OWN')", [$auditId]);
 
-            // The headline: answers naming us over answers that came
-            // back at all. Counted on answers rather than on mentions so
-            // one answer naming two of our brands stays one answer.
-            $v = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
-                            FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]) ?: [];
-            $total = (int)($v['total'] ?? 0);
-            $vis   = $total > 0 ? round(100 * (int)($v['ours'] ?? 0) / $total, 2) : null;
+            // The headline figures: answers naming us over answers that
+            // came back at all, in both readings (see visibilityPair()).
+            $vis = self::visibilityPair($auditId);
 
             // `<=>` rather than `<>`: visibility is NULL for an audit
             // with no answers, and `NULL <> 0.00` is NULL, not true, so
             // a plain inequality would never update such a row -- nor
             // ever stop updating one once it had a value.
             $touched['audits'] += Db::run(
-                "UPDATE sl_ai_audit SET visibility = ?
-                  WHERE id = ? AND NOT (visibility <=> ?)",
-                [$vis, $auditId, $vis]);
+                "UPDATE sl_ai_audit SET visibility = ?, visibility_unit = ?
+                  WHERE id = ? AND NOT (visibility <=> ? AND visibility_unit <=> ?)",
+                [$vis['group'], $vis['unit'], $auditId, $vis['group'], $vis['unit']]);
         }
 
         return $touched;
@@ -1112,9 +1215,11 @@ final class AiRecall
      * labelled visibility. Two numbers for one word is the specific
      * failure this codebase treats as worse than showing neither.
      *
-     * Visibility is now the share of answers that named ANY of our
-     * brands -- the same definition runAudit() stores, so the headline
-     * and the trend line agree -- and the stance counts are summed
+     * Visibility now comes back in both readings: `visibility` is the
+     * share of answers that named ANY Anwar brand -- the definition the
+     * stored trend line has always plotted -- and `visibility_unit` is
+     * the share naming the audited unit's own brands alone, which is
+     * what a unit's screen must lead with. The stance counts are summed
      * across our brands rather than taken from one of them.
      *
      * `rank` stays our best-placed brand's standing, which is what a
@@ -1136,19 +1241,21 @@ final class AiRecall
             $warned      += (int)$r['warned'];
         }
 
-        // The audit's own figure: answers naming any of our brands over
-        // answers that came back at all. Recomputed rather than read off
-        // sl_ai_audit so it is still right for an audit written before
-        // the column existed, and for one still running.
-        $v = Db::row("SELECT COUNT(*) total, SUM(named_ours) ours
-                        FROM sl_ai_answer WHERE audit_id = ? AND ok = 1", [$auditId]) ?: [];
-        $visibility = (int)($v['total'] ?? 0) > 0
-            ? round(100 * (int)($v['ours'] ?? 0) / (int)$v['total'], 1) : 0.0;
+        // The audit's own figures: answers naming us over answers that
+        // came back at all, in both readings. Recomputed rather than
+        // read off sl_ai_audit so they are still right for an audit
+        // written before the columns existed, and for one still running.
+        $v = self::visibilityPair($auditId);
+        $visibility     = $v['group'] === null ? 0.0 : round($v['group'], 1);
+        $visibilityUnit = $v['unit']  === null ? 0.0 : round($v['unit'], 1);
+        $named     = $v['ours'];
+        $namedUnit = $v['ours_unit'];
 
-        // Win rate over the same set: of the answers that named us, how
-        // many recommended us. Counted on answers, not on brand rows, so
-        // one answer naming two of our brands is one answer.
-        $named = (int)($v['ours'] ?? 0);
+        // Win rate: of the answers that named THIS unit, how many
+        // recommended it. Both sides unit-scoped -- the wins were always
+        // counted on is_ours mentions, so dividing them by the group's
+        // named count understated every unit that shares a page with a
+        // sister brand.
         $won = (int)Db::one("SELECT COUNT(DISTINCT m.answer_id)
                                FROM sl_ai_brand_mention m
                               WHERE m.audit_id = ? AND m.is_ours = 1
@@ -1159,9 +1266,11 @@ final class AiRecall
 
         return [
             'audit'       => $a,
-            'visibility'  => $visibility,
-            'answers'     => (int)($v['total'] ?? 0),
+            'visibility'  => $visibility,       // any Anwar brand (group)
+            'visibility_unit' => $visibilityUnit, // this unit's brands only
+            'answers'     => $v['total'],
             'named'       => $named,
+            'named_unit'  => $namedUnit,
             'rank'        => $rank,
             'brands'      => count($board),
             'top_brand'   => $best['brand_name'] ?? null,
@@ -1169,7 +1278,7 @@ final class AiRecall
             'listed'      => $listed,
             'warned'      => $warned,
             'avg_pos'     => $best['avg_position'] ?? null,
-            'win_rate'    => $named > 0 ? round(100 * $won / $named, 1) : 0.0,
+            'win_rate'    => $namedUnit > 0 ? round(100 * $won / $namedUnit, 1) : 0.0,
             'leader'      => $board[0] ?? null,
             'cit_total'   => (int)($cit['total'] ?? 0),
             'cit_ours'    => (int)($cit['ours'] ?? 0),

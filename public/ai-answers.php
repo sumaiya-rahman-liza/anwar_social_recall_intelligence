@@ -66,7 +66,7 @@ aiNav('ai-answers.php', $audit);
 <div class="toolbar">
   <div class="tabs">
     <a href="<?= e($lnk(['f' => 'ALL'])) ?>"    class="<?= $filter === 'ALL' ? 'is-active' : '' ?>">All <?= $counts['ALL'] ?></a>
-    <a href="<?= e($lnk(['f' => 'OURS'])) ?>"   class="<?= $filter === 'OURS' ? 'is-active' : '' ?>">Named us <?= $counts['OURS'] ?></a>
+    <a href="<?= e($lnk(['f' => 'OURS'])) ?>"   class="<?= $filter === 'OURS' ? 'is-active' : '' ?>">Named Anwar <?= $counts['OURS'] ?></a>
     <a href="<?= e($lnk(['f' => 'NOT'])) ?>"    class="<?= $filter === 'NOT' ? 'is-active' : '' ?>">Did not <?= $counts['NOT'] ?></a>
     <a href="<?= e($lnk(['f' => 'NOBODY'])) ?>" class="<?= $filter === 'NOBODY' ? 'is-active' : '' ?>">Nobody named <?= $counts['NOBODY'] ?></a>
   </div>
@@ -88,11 +88,13 @@ aiNav('ai-answers.php', $audit);
         </span>
         <span class="qitem__txt"><?= e(mb_substr((string)$a['question'], 0, 100)) ?></span>
         <span class="kan__meta">
-          <?= (int)$a['named_ours'] === 1
+          <?= (int)($a['named_unit'] ?? 0) === 1
               ? '<span class="pill pill--pos">Named us</span>'
-              : ((int)$a['named_any'] === 0
-                  ? '<span class="pill">Nobody</span>'
-                  : '<span class="pill pill--neg">Not us</span>') ?>
+              : ((int)$a['named_ours'] === 1
+                  ? '<span class="pill pill--neu">Anwar Group</span>'
+                  : ((int)$a['named_any'] === 0
+                      ? '<span class="pill">Nobody</span>'
+                      : '<span class="pill pill--neg">Not us</span>')) ?>
           <?php if ($a['topic']): ?><span class="pill"><?= e((string)$a['topic']) ?></span><?php endif; ?>
         </span>
       </a>

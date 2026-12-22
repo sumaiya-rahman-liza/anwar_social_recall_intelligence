@@ -53,8 +53,19 @@ aiNav('ai.php', $audit);
 
 <div class="grid g4">
   <?php
-  kpi('Our visibility', pct($s['visibility']), '',
-      'Share of answers that named us · rank ' . (int)$s['rank'] . ' of ' . (int)$s['brands']);
+  // The headline is THIS unit's own brands, strictly. The group figure
+  // stays visible underneath so nobody loses it -- but it is never
+  // again the number in big type on a unit's screen: that is how A1
+  // Polymer wore Anwar Ispat's visibility as its own.
+  $kpiSub = (int)$s['named_unit'] > 0
+      ? 'Named ' . e(Unit::name()) . ' in ' . (int)$s['named_unit'] . ' of '
+        . (int)$s['answers'] . ' answers'
+        . ((int)$s['rank'] > 0 ? ' · rank ' . (int)$s['rank'] . ' of ' . (int)$s['brands'] : '')
+      : 'No answer named ' . e(Unit::name()) . '\'s own brands — none, not hidden';
+  if (abs((float)$s['visibility'] - (float)$s['visibility_unit']) >= 0.05) {
+      $kpiSub .= ' · any Anwar brand: ' . pct($s['visibility']);
+  }
+  kpi('Our visibility', pct($s['visibility_unit']), '', $kpiSub);
   kpi('Recommended', (string)(int)$s['recommended'], '',
       'Times an engine actually recommended us, not just listed us');
   kpi('Average position', $s['avg_pos'] === null ? '—' : number_format((float)$s['avg_pos'], 1), '',
@@ -108,9 +119,9 @@ aiNav('ai.php', $audit);
 <?php
 // Engine by engine: the engines genuinely diverge, and divergence says
 // which one's training data knows the brand -- i.e. where GEO effort
-// lands first. "Any Anwar" matches the headline; "own brand" is this
-// unit's brands alone, kept beside it so the stricter figure never
-// disappears into the kinder one.
+// lands first. "Named {unit}" matches the headline; "any Anwar" is the
+// family read, kept beside it so the kinder figure never swallows the
+// strict one.
 $eng = AiRecall::byEngine((int)$audit['id']);
 if ($eng): ?>
 <?php card_open('Engine by engine — ours vs others', 'who each answer engine reaches for'); ?>
@@ -118,7 +129,7 @@ if ($eng): ?>
     <table class="tbl">
       <thead><tr>
         <th>Engine</th><th class="n">Answers</th>
-        <th class="n">Named any Anwar</th><th class="n">Named <?= e(Unit::name()) ?></th>
+        <th class="n">Named <?= e(Unit::name()) ?></th><th class="n">Named any Anwar</th>
         <th class="n">Recommended us</th><th>Most named rival</th>
       </tr></thead>
       <tbody>
@@ -131,10 +142,10 @@ if ($eng): ?>
             <td colspan="4" class="muted"><?= e((string)$r['note']) ?></td>
           <?php else: ?>
             <td class="n"><?= (int)$r['answers'] ?></td>
-            <td class="n"><strong><?= (int)$r['ours'] ?></strong>
-                <span class="muted">(<?= pct(round(100 * (int)$r['ours'] / $tot, 1)) ?>)</span></td>
-            <td class="n"><?= (int)$r['ours_unit'] ?>
+            <td class="n"><strong><?= (int)$r['ours_unit'] ?></strong>
                 <span class="muted">(<?= pct(round(100 * (int)$r['ours_unit'] / $tot, 1)) ?>)</span></td>
+            <td class="n"><?= (int)$r['ours'] ?>
+                <span class="muted">(<?= pct(round(100 * (int)$r['ours'] / $tot, 1)) ?>)</span></td>
             <td class="n"><?= (int)$r['ours_rec'] ?: '—' ?></td>
             <td><?= $r['top_rival'] === null ? '—'
                   : e((string)$r['top_rival']) . ' <span class="muted">(' . (int)$r['top_rival_n']
@@ -146,8 +157,9 @@ if ($eng): ?>
     </table>
   </div>
   <p class="muted" style="font-size:11.5px;margin-top:8px">
-    "Named any Anwar" counts every Anwar Group brand and is the headline figure.
-    "Named <?= e(Unit::name()) ?>" counts this unit's own brands alone — the stricter read.
+    "Named <?= e(Unit::name()) ?>" counts this unit's own brands alone and is the headline
+    figure. "Named any Anwar" counts every Anwar Group brand — the family read, kept beside
+    it for context.
   </p>
 <?php card_close(); ?>
 <?php endif; ?>
@@ -162,10 +174,13 @@ if ($eng): ?>
       </tr></thead>
       <tbody>
       <?php foreach ($board as $r):
-        $own = (int)$r['is_ours'] === 1; ?>
+        $own   = (int)$r['is_ours'] === 1;
+        $group = !empty($r['is_group']); ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
           <td><strong><?= e((string)$r['brand_name']) ?></strong></td>
-          <td><?= $own ? '<span class="pill pill--pos">Anwar</span>' : '<span class="pill">Competitor</span>' ?></td>
+          <td><?= $own ? '<span class="pill pill--pos">you</span>'
+                 : ($group ? '<span class="pill pill--neu">Anwar Group</span>'
+                           : '<span class="pill">Competitor</span>') ?></td>
           <td class="n"><strong><?= pct($r['visibility']) ?></strong></td>
           <td class="n"><?= pct($r['sov']) ?></td>
           <td class="n"><?= $r['avg_position'] === null ? '—' : number_format((float)$r['avg_position'], 1) ?></td>

@@ -266,6 +266,14 @@ else
   say "widened question set already present, skipping 009"
 fi
 
+HAS_VISU=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_ai_audit' AND column_name='visibility_unit'" 2>/dev/null || echo 0)
+if [ "$HAS_VISU" = "0" ]; then
+  say "applying 010_unit_visibility.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/010_unit_visibility.sql || say "010 partially applied"
+else
+  say "unit visibility column already present, skipping 010"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
