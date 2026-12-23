@@ -270,6 +270,22 @@ Create a **Compose** service pointing at this repo, branch `main`, compose file
 | `AI_KEY_DEEPSEEK`, `AI_KEY_GEMINI`, `AI_KEY_CLOUDFLARE` | AI Recall. One is enough. |
 | `CF_ACCOUNT_ID` | Required *in addition to* the key for Cloudflare — Workers AI takes the account id in the URL. Without it every call fails with a routing error that looks like a bad model name. |
 
+#### The weekly schedule
+
+Collection is a weekly batch, Saturday 20:00 Dhaka time, so quota and AI
+credit are spent once, predictably, instead of dripping away on page
+loads. Two Dokploy Schedules on the `app` service (cron is in UTC;
+Dhaka is UTC+6, so Saturday 20:00 Dhaka = `0 14 * * 6`):
+
+| Cron (UTC) | Command |
+|---|---|
+| `0 14 * * 6`  | `php /var/www/html/bin/sync.php --force --days=30` |
+| `30 14 * * 6` | `php /var/www/html/bin/ai-audit.php` |
+
+Set `SYNC_ON_PAGELOAD=false` in the environment so the dashboard stops
+topping up between batches. The Weekly report screen (`weekly.php`)
+reads this rhythm back: one column per week, the next run always shown.
+
 #### Why `SL_KEY` matters more than it looks
 
 `.env` is written by the entrypoint and lives in the image layer. `storage/` is
