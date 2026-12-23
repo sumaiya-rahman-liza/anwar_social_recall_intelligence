@@ -18,8 +18,35 @@ require __DIR__ . '/../app/Templates/shell.php';
 require __DIR__ . '/_ai_nav.php';
 Auth::require();
 
+$msg = ''; $tone = 'good';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['do'] ?? '') === 'demand') {
+    if (!Auth::checkToken($_POST['_t'] ?? null)) {
+        $msg = 'The form expired. Try again.'; $tone = 'bad';
+    } else {
+        $kw  = mb_strtolower(trim((string)($_POST['keyword'] ?? '')));
+        $vol = ManualCollector::parseNum($_POST['searches'] ?? null);
+        $src = trim((string)($_POST['source'] ?? ''));
+        if ($kw === '' || $vol === null) {
+            $msg = 'A keyword and its monthly searches are both needed.'; $tone = 'bad';
+        } elseif ($src === '') {
+            // A volume without a source is a rumour, and this table is
+            // the one place the portal quotes third-party numbers.
+            $msg = 'Say where the figure comes from (e.g. "Semrush, Dec 2026").'; $tone = 'bad';
+        } else {
+            Db::run("INSERT INTO sl_search_demand (keyword, monthly_searches, topic, source, noted_at)
+                     VALUES (?,?,?,?,CURDATE())
+                     ON DUPLICATE KEY UPDATE monthly_searches = VALUES(monthly_searches),
+                       topic = VALUES(topic), source = VALUES(source), noted_at = CURDATE()",
+                [mb_substr($kw, 0, 190), $vol, mb_substr(trim((string)($_POST['topic'] ?? '')), 0, 60),
+                 mb_substr($src, 0, 160)]);
+            $msg = 'Demand figure recorded.';
+        }
+    }
+}
+
 $audit = aiAudit();
 $board = $audit ? AiRecall::gapBoard((int)$audit['id']) : [];
+$demand = Db::rows("SELECT * FROM sl_search_demand ORDER BY monthly_searches DESC LIMIT 30");
 
 $buckets = ['RIVAL_PICKED' => [], 'ABSENT' => [], 'OPEN' => [], 'WIN' => []];
 foreach ($board as $r) $buckets[$r['bucket']][] = $r;
@@ -42,6 +69,7 @@ aiNav('ai-gaps.php', $audit);
   recommended is ground no one defends — the cheapest kind to take.
 </p>
 
+<?php notice($msg === '' ? '' : e($msg), $tone); ?>
 <?php aiReadiness($audit); ?>
 
 <?php if (!$audit): ?>
@@ -118,4 +146,49 @@ aiNav('ai-gaps.php', $audit);
 <?php card_close(); ?>
 
 <?php endif; ?>
+
+<?php card_open('What the ground is worth', 'monthly Google searches behind these questions'); ?>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr>
+        <th>What buyers type</th><th class="n">Searches / month</th><th>Line</th><th>Source</th><th>As at</th>
+      </tr></thead>
+      <tbody>
+      <?php foreach ($demand as $d): ?>
+        <tr>
+          <td><strong><?= e((string)$d['keyword']) ?></strong></td>
+          <td class="n"><strong><?= num((int)$d['monthly_searches']) ?></strong></td>
+          <td style="font-size:11.5px"><?= $d['topic'] ? '<span class="pill">' . e((string)$d['topic']) . '</span>' : '—' ?></td>
+          <td class="muted" style="font-size:11.5px"><?= e((string)$d['source']) ?></td>
+          <td class="muted" style="font-size:11.5px;white-space:nowrap"><?= e(date('M Y', strtotime((string)$d['noted_at']))) ?></td>
+        </tr>
+      <?php endforeach; if (!$demand): ?>
+        <tr><td colspan="5" class="muted">No demand figures on file yet. Add one below.</td></tr>
+      <?php endif; ?>
+      </tbody>
+    </table>
+  </div>
+  <form method="post" class="filters" style="margin-top:12px;flex-wrap:wrap">
+    <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+    <input type="hidden" name="do" value="demand">
+    <div class="field" style="min-width:240px;flex:1">
+      <label for="gd-kw">Keyword</label>
+      <input type="text" id="gd-kw" name="keyword" placeholder="cement sheet price in bangladesh">
+    </div>
+    <div class="field"><label for="gd-n">Searches / month</label>
+      <input type="text" id="gd-n" name="searches" placeholder="1.2k" style="width:110px"></div>
+    <div class="field"><label for="gd-t">Line</label>
+      <input type="text" id="gd-t" name="topic" placeholder="Roofing" style="width:110px"></div>
+    <div class="field" style="min-width:200px"><label for="gd-s">Source</label>
+      <input type="text" id="gd-s" name="source" placeholder="Semrush, Dec 2026"></div>
+    <button class="btn btn--sm" type="submit">Record</button>
+  </form>
+  <p class="muted" style="font-size:11.5px;margin-top:8px">
+    A gap above is a priority in proportion to the searches behind it: losing "open ground"
+    worth 2,400 searches a month outranks losing a question nobody types. Re-entering a
+    keyword updates its figure; every number carries its source, because a volume without
+    one is a rumour.
+  </p>
+<?php card_close(); ?>
+
 <?php shell_foot();

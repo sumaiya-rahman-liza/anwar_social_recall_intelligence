@@ -274,6 +274,30 @@ else
   say "unit visibility column already present, skipping 010"
 fi
 
+HAS_AIO=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM sl_ai_engine WHERE code='google_aio'" 2>/dev/null || echo 0)
+if [ "$HAS_AIO" = "0" ]; then
+  say "applying 011_google_aio.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/011_google_aio.sql || say "011 partially applied"
+else
+  say "Google AI Overviews engine already present, skipping 011"
+fi
+
+# A SERP key in the environment switches the Google source on without
+# a visit to Setup -- the same convenience AI_KEY_<CODE> gives the chat
+# engines, which cannot work here because active() filters on status.
+if [ -n "${SERPAPI_KEY:-}" ]; then
+  mysql_do "$DB_NAME" -e "UPDATE sl_ai_engine SET status='ACTIVE', last_error='' WHERE code='google_aio' AND status='INACTIVE'" 2>/dev/null \
+    && say "SERPAPI_KEY present -- Google AI Overviews switched on"
+fi
+
+HAS_DEMAND=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_search_demand'" 2>/dev/null || echo 0)
+if [ "$HAS_DEMAND" = "0" ]; then
+  say "applying 012_search_demand.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/012_search_demand.sql || say "012 partially applied"
+else
+  say "search demand table already present, skipping 012"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's

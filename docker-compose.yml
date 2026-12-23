@@ -77,6 +77,18 @@ services:
       AI_KEY_GEMINI: ${AI_KEY_GEMINI:-}
       AI_KEY_CLOUDFLARE: ${AI_KEY_CLOUDFLARE:-}
       CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
+      # Google AI Overviews, fetched through SerpApi. The one AI
+      # surface buyers hit without choosing to; switched on
+      # automatically when the key is present.
+      SERPAPI_KEY: ${SERPAPI_KEY:-}
+      # The Sunday-morning emailed weekly report. Silent until all of
+      # these exist; any SMTP relay (Gmail app password included) works.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      REPORT_TO: ${REPORT_TO:-}
       # Optional per-engine model overrides (AI_MODEL_<CODE>), read by
       # AiEngine. Providers retire models faster than a deploy cycle.
       AI_MODEL_GEMINI: ${AI_MODEL_GEMINI:-}

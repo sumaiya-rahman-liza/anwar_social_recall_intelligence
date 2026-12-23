@@ -56,6 +56,14 @@ final class AiEngine
         $env = Env::get('AI_KEY_' . strtoupper((string)$engine['code']), '');
         if ($env !== '') return $env;
 
+        // The SERP source is bought from SerpApi, and the key people
+        // hold is "my SerpApi key" -- so the name they will reach for
+        // first is accepted alongside the systematic one.
+        if ((string)$engine['kind'] === 'SERPAPI') {
+            $env = Env::get('SERPAPI_KEY', '');
+            if ($env !== '') return $env;
+        }
+
         $sealed = $engine['key_enc'] ?? null;
         if (is_string($sealed) && $sealed !== '') {
             $k = Crypto::open($sealed);
@@ -115,6 +123,15 @@ final class AiEngine
             ['ok' => false, 'body' => '', 'error' => $m, 'ms' => 0, 'in' => null, 'out' => null];
 
         if ($key === null) return $fail('No API key saved for ' . $engine['name'] . '.');
+
+        // Google AI Overviews is not a chat model: it is what Google
+        // shows a buyer above the search results, fetched through a
+        // SERP API. GET, not POST, and "no AI Overview appeared" is a
+        // real measurement rather than a failure -- so it branches
+        // before the chat-completions plumbing below.
+        if ((string)$engine['kind'] === 'SERPAPI') {
+            return self::askSerpApi($engine, $question, $key, $t0);
+        }
 
         // Workers AI carries the account id in the path, so a key alone
         // is not enough to reach it. Blank, `{account}` substitutes to
@@ -256,6 +273,95 @@ final class AiEngine
         } catch (Throwable $e) {
             return $fail($e->getMessage());
         }
+    }
+
+    /**
+     * One question against Google's AI Overview, via SerpApi.
+     *
+     * The question is sent as a plain Google search from Bangladesh
+     * (gl=bd, google.com.bd), in Bangla when the question is written
+     * in Bangla script -- the same search the buyer makes. Three
+     * outcomes, all stored verbatim:
+     *
+     *   - an AI Overview came back embedded: its text plus the pages
+     *     it cites, so the citation parser reads them like any
+     *     browsing engine's answer
+     *   - Google deferred it behind a page_token: one follow-up call
+     *     fetches it (SerpApi bills the extra call; that is their
+     *     price sheet, not a bug here)
+     *   - no AI Overview exists for this search: recorded as a
+     *     successful answer SAYING so, because "the buyer saw plain
+     *     results" is a finding -- an answer that names nobody --
+     *     and not an error
+     */
+    private static function askSerpApi(array $engine, string $question, string $key, float $t0): array
+    {
+        $hl = preg_match('/\p{Bengali}/u', $question) ? 'bn' : 'en';
+        $base = (string)$engine['endpoint'] ?: 'https://serpapi.com/search.json';
+
+        $call = static function (array $params) use ($base, $key): array {
+            return Http::get(Http::url($base, $params + ['api_key' => $key]));
+        };
+
+        $r = $call(['engine' => 'google', 'q' => $question,
+                    'gl' => 'bd', 'hl' => $hl, 'google_domain' => 'google.com.bd']);
+        $ms = (int)round((microtime(true) - $t0) * 1000);
+        $j  = $r['json'] ?? [];
+
+        if ($r['status'] !== 200 || !is_array($j)) {
+            $msg = (string)($j['error'] ?? ($r['error'] ?: "HTTP {$r['status']}"));
+            Db::run("UPDATE sl_ai_engine SET last_error = ? WHERE code = ?",
+                [mb_substr($msg, 0, 500), (string)$engine['code']]);
+            return ['ok' => false, 'body' => '', 'error' => $msg, 'ms' => $ms, 'in' => null, 'out' => null];
+        }
+
+        $aio = $j['ai_overview'] ?? null;
+
+        // Deferred: Google produced an AI Overview but SerpApi hands
+        // it over only via a second request.
+        if (is_array($aio) && empty($aio['text_blocks']) && !empty($aio['page_token'])) {
+            $r2 = $call(['engine' => 'google_ai_overview', 'page_token' => (string)$aio['page_token']]);
+            $aio = is_array($r2['json'] ?? null) ? ($r2['json']['ai_overview'] ?? null) : null;
+            $ms = (int)round((microtime(true) - $t0) * 1000);
+        }
+
+        $text = is_array($aio) ? trim(self::aioText((array)($aio['text_blocks'] ?? []))) : '';
+
+        if ($text === '') {
+            Db::run("UPDATE sl_ai_engine SET last_error='' WHERE code = ?", [(string)$engine['code']]);
+            return ['ok' => true,
+                    'body' => 'Google showed no AI Overview for this search. '
+                            . 'The buyer saw ordinary results only.',
+                    'error' => '', 'ms' => $ms, 'in' => null, 'out' => null];
+        }
+
+        // The pages the Overview cites, appended as bare URLs so the
+        // citation parser finds them the same way it finds
+        // Perplexity's.
+        foreach ((array)($aio['references'] ?? []) as $ref) {
+            $link = (string)($ref['link'] ?? '');
+            if ($link !== '') $text .= "\n" . $link;
+        }
+
+        Db::run("UPDATE sl_ai_engine SET last_error='' WHERE code = ?", [(string)$engine['code']]);
+        return ['ok' => true, 'body' => $text, 'error' => '', 'ms' => $ms, 'in' => null, 'out' => null];
+    }
+
+    /** Flatten SerpApi's nested text_blocks into readable prose. */
+    private static function aioText(array $blocks): string
+    {
+        $out = '';
+        foreach ($blocks as $b) {
+            if (!is_array($b)) continue;
+            if (!empty($b['snippet']))  $out .= $b['snippet'] . "\n";
+            foreach ((array)($b['list'] ?? []) as $item) {
+                if (!is_array($item)) continue;
+                $line = trim((string)($item['title'] ?? '') . ' ' . (string)($item['snippet'] ?? ''));
+                if ($line !== '') $out .= '- ' . $line . "\n";
+            }
+            if (!empty($b['text_blocks'])) $out .= self::aioText((array)$b['text_blocks']);
+        }
+        return $out;
     }
 
     /**
