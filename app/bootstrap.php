@@ -56,6 +56,7 @@ require __DIR__ . '/Listen/Collectors/FacebookPublicCollector.php';
 require __DIR__ . '/Listen/Collectors/InstagramCollector.php';
 require __DIR__ . '/Listen/Collectors/ManualCollector.php';
 require __DIR__ . '/Listen/Collectors/MktBridgeCollector.php';
+require __DIR__ . '/Listen/SiteWatch.php';
 require __DIR__ . '/Listen/SyncRunner.php';
 
 Env::load(SL_ROOT . '/.env');

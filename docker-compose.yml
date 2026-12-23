@@ -81,6 +81,9 @@ services:
       # surface buyers hit without choosing to; switched on
       # automatically when the key is present.
       SERPAPI_KEY: ${SERPAPI_KEY:-}
+      # Website watch renders JavaScript-heavy sites through
+      # Firecrawl when this is set; plain fetch otherwise.
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
       # The Sunday-morning emailed weekly report. Silent until all of
       # these exist; any SMTP relay (Gmail app password included) works.
       SMTP_HOST: ${SMTP_HOST:-}

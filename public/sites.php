@@ -1,0 +1,199 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Website watch -- every brand's site, read like an AI reads it.
+ *
+ * The December audit's cleanest lesson: engines recommend what they
+ * can read. This screen keeps the two numbers that matter -- how
+ * much text a machine gets from each site, and what changed there
+ * since last week -- for our sites and every rival's, side by side.
+ */
+
+require __DIR__ . '/../app/bootstrap.php';
+require __DIR__ . '/../app/Templates/shell.php';
+Auth::require();
+
+$unit = Unit::id();
+$msg = ''; $tone = 'good';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!Auth::checkToken($_POST['_t'] ?? null)) {
+        $msg = 'The form expired. Try again.'; $tone = 'bad';
+    } elseif (($_POST['do'] ?? '') === 'add') {
+        $brandId = (int)($_POST['brand_id'] ?? 0);
+        $url = trim((string)($_POST['url'] ?? ''));
+        if (!preg_match('~^https?://[^\s/]+~i', $url)) {
+            $msg = 'That is not a website address.'; $tone = 'bad';
+        } elseif (!Db::row("SELECT id FROM sl_brand WHERE id = ? AND status='ACTIVE'", [$brandId])) {
+            $msg = 'Pick a brand.'; $tone = 'bad';
+        } else {
+            Db::run("INSERT INTO sl_site (brand_id, url) VALUES (?,?)
+                     ON DUPLICATE KEY UPDATE status = 'ACTIVE'", [$brandId, mb_substr($url, 0, 300)]);
+            $msg = 'Site tracked. It is read in every Saturday batch — or check it now below.';
+        }
+    } elseif (($_POST['do'] ?? '') === 'look') {
+        $site = Db::row("SELECT s.*, b.name AS brand_name FROM sl_site s
+                           JOIN sl_brand b ON b.id = s.brand_id WHERE s.id = ?",
+            [(int)($_POST['site_id'] ?? 0)]);
+        if (!$site) {
+            $msg = 'No such site.'; $tone = 'bad';
+        } else {
+            set_time_limit(120);
+            $r = SiteWatch::look($site);
+            if (!$r['ok']) { $msg = $site['brand_name'] . ': ' . $r['error']; $tone = 'bad'; }
+            elseif (($r['changes'] ?? '') !== '' && $r['changes'] !== null) {
+                $msg = $site['brand_name'] . ' read — it changed: ' . mb_substr((string)$r['changes'], 0, 200);
+            } else {
+                $msg = $site['brand_name'] . ' read. '
+                     . ($r['changes'] === null ? 'First look recorded.' : 'Nothing changed since last look.');
+            }
+        }
+    }
+}
+
+/* Latest snapshot per site, ours pinned first. */
+$unitSql = "(? = 0 OR b.sbu_id = ? OR EXISTS (
+              SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+               WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
+$sites = Db::rows(
+    "SELECT s.id, s.url, s.note, b.name AS brand, b.kind,
+            sn.fetched_at, sn.ok, sn.http_status, sn.title, sn.text_chars, sn.has_jsonld, sn.error
+       FROM sl_site s
+       JOIN sl_brand b ON b.id = s.brand_id
+       LEFT JOIN sl_site_snapshot sn ON sn.id =
+            (SELECT MAX(id) FROM sl_site_snapshot WHERE site_id = s.id)
+      WHERE s.status = 'ACTIVE' AND b.status = 'ACTIVE' AND $unitSql
+      ORDER BY b.kind = 'OWN' DESC, sn.text_chars DESC",
+    [$unit, $unit, $unit]);
+
+/* The change feed: everything that moved, newest first. */
+$changes = Db::rows(
+    "SELECT sn.fetched_at, sn.changes, s.url, b.name AS brand, b.kind
+       FROM sl_site_snapshot sn
+       JOIN sl_site s  ON s.id = sn.site_id
+       JOIN sl_brand b ON b.id = s.brand_id
+      WHERE sn.changes IS NOT NULL AND sn.changes <> '' AND b.status = 'ACTIVE' AND $unitSql
+      ORDER BY sn.fetched_at DESC LIMIT 25",
+    [$unit, $unit, $unit]);
+
+$brands = Db::rows("SELECT id, name, kind FROM sl_brand WHERE status='ACTIVE' ORDER BY kind='OWN' DESC, name");
+
+shell_head('Website watch', 'sites.php', ['Social · Intelligence']);
+?>
+
+<h1>Website watch — <?= e(Unit::name()) ?></h1>
+<p class="lede">
+  Every brand's site, read weekly the way an AI crawler reads it. Two things matter:
+  <strong>how much a machine can read</strong> — the audit showed engines recommend whoever
+  gives them text — and <strong>what changed</strong>, because a rival's new product line
+  reaches their website before it reaches anywhere else.
+</p>
+
+<?php notice($msg === '' ? '' : e($msg), $tone); ?>
+
+<?php
+$bars = array_map(static fn($s) => [
+    'label'  => $s['brand'],
+    'value'  => (float)(int)($s['text_chars'] ?? 0),
+    'is_own' => $s['kind'] === 'OWN',
+    'sub'    => ($s['has_jsonld'] ? 'has structured data' : 'no structured data')
+              . ((int)($s['text_chars'] ?? 0) < 300 ? ' · a machine reads almost nothing here' : ''),
+], array_values(array_filter($sites, static fn($s) => $s['fetched_at'] !== null)));
+if ($bars): ?>
+  <?php card_open('What a machine can read, site by site',
+      'characters of text without running JavaScript — the lever behind AI visibility'); ?>
+    <?= Chart::rankBars($bars, ['empty' => 'No site has been read yet.']) ?>
+    <p class="muted" style="font-size:11.5px;margin-top:8px">
+      The audit's rule of thumb: engines named Anwar Group in 98% of answers when they could
+      read one of our sites, 12% when they could not. A bar near zero is a brand invisible
+      to AI, whatever the site looks like in a browser.
+    </p>
+  <?php card_close(); ?>
+<?php endif; ?>
+
+<?php card_open('What changed on their sites', 'their webmaster, working for us — newest first'); ?>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>When</th><th>Brand</th><th>What moved</th></tr></thead>
+      <tbody>
+      <?php foreach ($changes as $c): ?>
+        <tr>
+          <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(ago((string)$c['fetched_at'])) ?></td>
+          <td><strong><?= e((string)$c['brand']) ?></strong>
+              <?= $c['kind'] === 'OWN' ? ' <span class="pill pill--pos">ours</span>' : '' ?></td>
+          <td style="font-size:12.5px;max-width:70ch"><?= nl2br(e((string)$c['changes'])) ?></td>
+        </tr>
+      <?php endforeach; if (!$changes): ?>
+        <tr><td colspan="3" class="muted">No changes recorded yet — differences appear from the
+            second weekly look onward.</td></tr>
+      <?php endif; ?>
+      </tbody>
+    </table>
+  </div>
+<?php card_close(); ?>
+
+<?php card_open('Every tracked site', 'checked in the Saturday batch; any one can be read right now'); ?>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr>
+        <th>Brand</th><th>Site</th><th class="n">Readable chars</th><th>Structured data</th>
+        <th>Title the crawler sees</th><th>Last read</th><th></th>
+      </tr></thead>
+      <tbody>
+      <?php foreach ($sites as $s): ?>
+        <tr<?= $s['kind'] === 'OWN' ? ' class="is-own"' : '' ?>>
+          <td><strong><?= e((string)$s['brand']) ?></strong></td>
+          <td><a href="<?= e((string)$s['url']) ?>" target="_blank" rel="noopener" style="font-size:12px">
+              <?= e((string)preg_replace('~^https?://(www\.)?~', '', (string)$s['url'])) ?> ↗</a></td>
+          <td class="n"><?php
+            if ($s['fetched_at'] === null) echo '<span class="muted">not read yet</span>';
+            elseif (!(int)$s['ok']) echo '<span class="pill pill--neg">unreachable</span>';
+            else echo '<strong>' . num((int)$s['text_chars']) . '</strong>'; ?></td>
+          <td><?= $s['fetched_at'] === null ? '—'
+                : ((int)$s['has_jsonld'] ? '<span class="pill pill--pos">JSON-LD</span>'
+                                         : '<span class="pill">none</span>') ?></td>
+          <td class="muted" style="font-size:11.5px;max-width:38ch"><?= e(mb_substr((string)($s['title'] ?? ''), 0, 80)) ?></td>
+          <td class="muted" style="font-size:11.5px;white-space:nowrap">
+            <?= $s['fetched_at'] === null ? 'never' : e(ago((string)$s['fetched_at'])) ?></td>
+          <td>
+            <form method="post" style="margin:0">
+              <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+              <input type="hidden" name="do" value="look">
+              <input type="hidden" name="site_id" value="<?= (int)$s['id'] ?>">
+              <button class="btn btn--ghost btn--sm" type="submit">Read now</button>
+            </form>
+          </td>
+        </tr>
+      <?php endforeach; if (!$sites): ?>
+        <tr><td colspan="7" class="muted">No sites tracked for this unit yet. Add one below.</td></tr>
+      <?php endif; ?>
+      </tbody>
+    </table>
+  </div>
+
+  <form method="post" class="filters" style="margin-top:12px;flex-wrap:wrap">
+    <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+    <input type="hidden" name="do" value="add">
+    <div class="field" style="min-width:220px">
+      <label for="ws-b">Brand</label>
+      <select name="brand_id" id="ws-b" required>
+        <?php foreach ($brands as $b): ?>
+          <option value="<?= (int)$b['id'] ?>"><?= e($b['name'] . ($b['kind'] === 'OWN' ? ' (ours)' : '')) ?></option>
+        <?php endforeach; ?>
+      </select>
+    </div>
+    <div class="field" style="min-width:300px;flex:1">
+      <label for="ws-u">Website</label>
+      <input type="text" id="ws-u" name="url" required placeholder="https://example.com.bd">
+    </div>
+    <button class="btn btn--sm" type="submit">Track this site</button>
+  </form>
+  <p class="muted" style="font-size:11.5px;margin-top:8px">
+    One request per site per week — a courtesy call, not a crawl. With FIRECRAWL_API_KEY set,
+    JavaScript-heavy sites get a rendered read too; the readable-characters figure always stays
+    the plain fetch, because that is what an AI crawler actually gets.
+  </p>
+<?php card_close(); ?>
+
+<?php shell_foot();
