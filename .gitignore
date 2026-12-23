@@ -4,3 +4,6 @@ storage/keys/
 storage/.sync.lock
 *.local.php
 .env.local
+.playwright-mcp/
+deployments.yml
+sync-card.png
