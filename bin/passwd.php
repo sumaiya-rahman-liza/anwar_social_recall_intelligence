@@ -36,9 +36,14 @@ foreach (array_slice($argv, 1) as $a) {
 $password = (string)($opt['password'] ?? '');
 $staff    = trim((string)($opt['staff'] ?? ''));
 
-if (mb_strlen($password) < 12) {
+// --force exists because the owner, told the risk, chose a short
+// memorable password anyway -- and it is their system. The default
+// stays strict so the weak choice is always a deliberate one, made
+// per run, never an accident of a hurried rotation.
+if (mb_strlen($password) < 12 && !isset($opt['force'])) {
     fwrite(STDERR, "Refused: the new password must be at least 12 characters. "
-                 . "A rotation to a weak password is not a rotation.\n");
+                 . "A rotation to a weak password is not a rotation. "
+                 . "If this is a deliberate owner decision, add --force.\n");
     exit(1);
 }
 if ($staff === '') {
