@@ -17,6 +17,44 @@ Auth::require();
 $unit = Unit::id();
 $msg = ''; $tone = 'good';
 
+// "Read now" is a LINK, deliberately. It was a POST button, and on
+// the owner's machine an antivirus that injects itself into every
+// page swallowed the click -- the button did nothing, with nothing
+// to debug on our side. Re-reading a public site is idempotent, so
+// it is honest as a token-guarded GET, and plain links survive
+// whatever the endpoint security does to button events.
+if (isset($_GET['look'])) {
+    if (!Auth::checkToken((string)($_GET['t'] ?? ''))) {
+        $msg = 'The link expired. Reload the page and try again.'; $tone = 'bad';
+    } else {
+        $site = Db::row("SELECT s.*, b.name AS brand_name FROM sl_site s
+                           JOIN sl_brand b ON b.id = s.brand_id WHERE s.id = ?", [(int)$_GET['look']]);
+        if ($site) {
+            set_time_limit(120);
+            try { SiteWatch::look($site); } catch (Throwable $e) { error_log('sites look: ' . $e->getMessage()); }
+            header('Location: sites.php?read=' . (int)$site['id']);
+            exit;
+        }
+        $msg = 'No such site.'; $tone = 'bad';
+    }
+}
+
+// Back from a read: say what the read found, from the snapshot it wrote.
+if (isset($_GET['read'])) {
+    $rs = Db::row("SELECT sn.*, b.name AS brand_name FROM sl_site_snapshot sn
+                     JOIN sl_site s  ON s.id = sn.site_id
+                     JOIN sl_brand b ON b.id = s.brand_id
+                    WHERE sn.site_id = ? ORDER BY sn.id DESC LIMIT 1", [(int)$_GET['read']]);
+    if ($rs && !(int)$rs['ok']) {
+        $msg = e($rs['brand_name'] . ' could not be read: ' . $rs['error']); $tone = 'bad';
+    } elseif ($rs && ($rs['changes'] ?? '') !== '' && $rs['changes'] !== null) {
+        $msg = e($rs['brand_name'] . ' read — it changed: ' . mb_substr((string)$rs['changes'], 0, 200));
+    } elseif ($rs) {
+        $msg = e($rs['brand_name']) . ' read just now. '
+             . ($rs['changes'] === null ? 'First look recorded.' : 'Nothing changed since last look.');
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Auth::checkToken($_POST['_t'] ?? null)) {
         $msg = 'The form expired. Try again.'; $tone = 'bad';
@@ -63,23 +101,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
             $msg = 'Site tracked. It is read in every Saturday batch — or check it now below.';
-        }
-    } elseif (($_POST['do'] ?? '') === 'look') {
-        $site = Db::row("SELECT s.*, b.name AS brand_name FROM sl_site s
-                           JOIN sl_brand b ON b.id = s.brand_id WHERE s.id = ?",
-            [(int)($_POST['site_id'] ?? 0)]);
-        if (!$site) {
-            $msg = 'No such site.'; $tone = 'bad';
-        } else {
-            set_time_limit(120);
-            $r = SiteWatch::look($site);
-            if (!$r['ok']) { $msg = e($site['brand_name'] . ': ' . $r['error']); $tone = 'bad'; }
-            elseif (($r['changes'] ?? '') !== '' && $r['changes'] !== null) {
-                $msg = e($site['brand_name'] . ' read — it changed: ' . mb_substr((string)$r['changes'], 0, 200));
-            } else {
-                $msg = e($site['brand_name']) . ' read. '
-                     . ($r['changes'] === null ? 'First look recorded.' : 'Nothing changed since last look.');
-            }
         }
     }
 }
@@ -197,14 +218,9 @@ if ($bars): ?>
           <td class="muted" style="font-size:11.5px;white-space:nowrap">
             <?= $s['fetched_at'] === null ? 'never' : e(ago((string)$s['fetched_at'])) ?></td>
           <td><a href="site-profile.php?site=<?= (int)$s['id'] ?>"><strong>A to Z →</strong></a></td>
-          <td>
-            <form method="post" style="margin:0">
-              <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
-              <input type="hidden" name="do" value="look">
-              <input type="hidden" name="site_id" value="<?= (int)$s['id'] ?>">
-              <button class="btn btn--ghost btn--sm" type="submit">Read now</button>
-            </form>
-          </td>
+          <td><a class="btn btn--ghost btn--sm"
+                 href="sites.php?look=<?= (int)$s['id'] ?>&t=<?= e(Auth::token()) ?>"
+                 onclick="this.textContent='Reading…'">Read now</a></td>
         </tr>
       <?php endforeach; if (!$sites): ?>
         <tr><td colspan="9" class="muted">No sites tracked for this unit yet. Add one below.</td></tr>

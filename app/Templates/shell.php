@@ -446,6 +446,16 @@ function shell_foot(): void
   document.querySelectorAll('[data-autosubmit]').forEach(function (el) {
     el.addEventListener('change', function () { el.closest('form').submit(); });
   });
+
+  // A submit with no feedback reads as a dead button, especially when
+  // the server is off fetching a rival's website. Relabel and lock the
+  // button once the submit is genuinely on its way -- after the event,
+  // so disabling cannot interfere with the submission itself.
+  document.addEventListener('submit', function (ev) {
+    var b = ev.target.querySelector('button[type="submit"], button:not([type])');
+    if (!b) return;
+    setTimeout(function () { b.disabled = true; b.textContent = 'Working…'; }, 0);
+  });
 })();
 </script>
 </body>

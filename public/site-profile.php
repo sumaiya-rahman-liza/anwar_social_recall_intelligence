@@ -28,15 +28,27 @@ $site = Db::row(
 if (!$site) { header('Location: sites.php'); exit; }
 
 $msg = ''; $tone = 'good';
+
+// A link, not a POST button, for the same reason as "Read now" on
+// the list: endpoint security on the owner's machine ate button
+// clicks, and re-analyzing is idempotent enough to be a guarded GET.
+if (isset($_GET['analyze'])) {
+    if (!Auth::checkToken((string)($_GET['t'] ?? ''))) {
+        $msg = 'The link expired. Reload the page and try again.'; $tone = 'bad';
+    } else {
+        set_time_limit(180);
+        try { SiteWatch::look($site); } catch (Throwable $e) { error_log('profile look: ' . $e->getMessage()); }
+        $r = SiteWatch::analyze($site);
+        header('Location: site-profile.php?site=' . $siteId . ($r['ok'] ? '&done=1' : '&failed=' . rawurlencode(mb_substr($r['error'], 0, 160))));
+        exit;
+    }
+}
+if (isset($_GET['done'])) { $msg = 'Read and analyzed just now.'; }
+if (isset($_GET['failed'])) { $msg = e((string)$_GET['failed']); $tone = 'bad'; }
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? null)) {
     $do = (string)($_POST['do'] ?? '');
-    if ($do === 'analyze') {
-        set_time_limit(180);
-        $look = SiteWatch::look($site);
-        $r = SiteWatch::analyze($site);
-        $msg = $r['ok'] ? 'Read and analyzed just now.' : e($r['error']);
-        $tone = $r['ok'] ? 'good' : 'bad';
-    } elseif ($do === 'move') {
+    if ($do === 'move') {
         // Filed under the wrong brand: move it, history and all, and
         // refuse only when the target brand already tracks this URL.
         $toBrand = (int)($_POST['brand_id'] ?? 0);
@@ -173,11 +185,9 @@ shell_head('Website profile', 'sites.php', ['Social · Intelligence']);
   <a class="btn btn--ghost btn--sm" href="sites.php">← All sites</a>
   <span class="toolbar__sp"></span>
   <a class="btn btn--ghost btn--sm" href="site-profile.php?site=<?= $siteId ?>&print=1" target="_blank">Download PDF</a>
-  <form method="post" style="margin:0">
-    <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
-    <input type="hidden" name="do" value="analyze">
-    <button class="btn btn--dark btn--sm" type="submit"><?= $p ? 'Analyze again' : 'Analyze now' ?></button>
-  </form>
+  <a class="btn btn--dark btn--sm"
+     href="site-profile.php?site=<?= $siteId ?>&analyze=1&t=<?= e(Auth::token()) ?>"
+     onclick="this.textContent='Analyzing… (up to a minute)'"><?= $p ? 'Analyze again' : 'Analyze now' ?></a>
 </div>
 
 <?php if (!$p): ?>
