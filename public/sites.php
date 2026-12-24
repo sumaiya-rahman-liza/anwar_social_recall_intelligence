@@ -23,10 +23,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (($_POST['do'] ?? '') === 'add') {
         $brandId = (int)($_POST['brand_id'] ?? 0);
         $url = trim((string)($_POST['url'] ?? ''));
+        // One address, one brand. The same URL filed under two brands
+        // is how "A1 Polymer" ended up wearing Anwar Cement Sheet's
+        // website as its own -- the add form accepted the pairing
+        // without a word. Compare on the bare domain+path so http/
+        // https/www variations cannot sneak a duplicate through.
+        $norm = strtolower(rtrim((string)preg_replace('~^https?://(www\.)?~i', '', trim($url)), '/'));
+        $dup = Db::row(
+            "SELECT s.id, s.brand_id, b.name AS brand FROM sl_site s
+               JOIN sl_brand b ON b.id = s.brand_id
+              WHERE s.status = 'ACTIVE'
+                AND LOWER(TRIM(TRAILING '/' FROM
+                      REPLACE(REPLACE(REPLACE(s.url, 'https://', ''), 'http://', ''), 'www.', ''))) = ?",
+            [$norm]);
+
         if (!preg_match('~^https?://[^\s/]+~i', $url)) {
             $msg = 'That is not a website address.'; $tone = 'bad';
         } elseif (!Db::row("SELECT id FROM sl_brand WHERE id = ? AND status='ACTIVE'", [$brandId])) {
-            $msg = 'Pick a brand.'; $tone = 'bad';
+            $msg = 'Pick a brand first — the profile is filed under it.'; $tone = 'bad';
+        } elseif ($dup && (int)$dup['brand_id'] !== $brandId) {
+            $msg = 'That address is already tracked as <a href="site-profile.php?site=' . (int)$dup['id'] . '">'
+                 . e((string)$dup['brand']) . '\'s site</a>. One address, one brand — open its profile, '
+                 . 'or move it from there if it is filed wrongly.';
+            $tone = 'bad';
         } else {
             Db::run("INSERT INTO sl_site (brand_id, url) VALUES (?,?)
                      ON DUPLICATE KEY UPDATE status = 'ACTIVE'", [$brandId, mb_substr($url, 0, 300)]);
@@ -54,11 +73,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             set_time_limit(120);
             $r = SiteWatch::look($site);
-            if (!$r['ok']) { $msg = $site['brand_name'] . ': ' . $r['error']; $tone = 'bad'; }
+            if (!$r['ok']) { $msg = e($site['brand_name'] . ': ' . $r['error']); $tone = 'bad'; }
             elseif (($r['changes'] ?? '') !== '' && $r['changes'] !== null) {
-                $msg = $site['brand_name'] . ' read — it changed: ' . mb_substr((string)$r['changes'], 0, 200);
+                $msg = e($site['brand_name'] . ' read — it changed: ' . mb_substr((string)$r['changes'], 0, 200));
             } else {
-                $msg = $site['brand_name'] . ' read. '
+                $msg = e($site['brand_name']) . ' read. '
                      . ($r['changes'] === null ? 'First look recorded.' : 'Nothing changed since last look.');
             }
         }
@@ -105,7 +124,7 @@ shell_head('Website watch', 'sites.php', ['Social · Intelligence']);
   reaches their website before it reaches anywhere else.
 </p>
 
-<?php notice($msg === '' ? '' : e($msg), $tone); ?>
+<?php notice($msg, $tone); ?>
 
 <?php
 $bars = array_map(static fn($s) => [
@@ -200,6 +219,10 @@ if ($bars): ?>
     <div class="field" style="min-width:220px">
       <label for="ws-b">Brand</label>
       <select name="brand_id" id="ws-b" required>
+        <?php /* A deliberate choice, not a default: the first brand in
+                 the list silently owning whatever URL was pasted is how
+                 a site ends up filed under the wrong name. */ ?>
+        <option value="" disabled selected>— whose site is this? —</option>
         <?php foreach ($brands as $b): ?>
           <option value="<?= (int)$b['id'] ?>"><?= e($b['name'] . ($b['kind'] === 'OWN' ? ' (ours)' : '')) ?></option>
         <?php endforeach; ?>

@@ -7,6 +7,7 @@ Auth::require();
 
 $scope = Auth::scope();
 $results = null;
+$posts = null;
 $ran = null;
 $msg = '';
 
@@ -39,18 +40,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? nu
                   LEFT JOIN sl_brand b ON b.id = m.brand_id
                   LEFT JOIN sl_community c ON c.id = m.community_id
                  WHERE (" . implode(' OR ', $where) . ")
-                   AND m.said_at >= ? AND m.said_at < (? + INTERVAL 1 DAY)";
+                   AND COALESCE(m.said_at, m.found_at) >= ?
+                   AND COALESCE(m.said_at, m.found_at) < (? + INTERVAL 1 DAY)";
         array_push($args, $from, $to);
         if ($platform !== '') { $sql .= ' AND m.platform = ?'; $args[] = $platform; }
-        $sql .= ' ORDER BY m.said_at DESC LIMIT ' . $maxRes;
+        $sql .= ' ORDER BY COALESCE(m.said_at, m.found_at) DESC LIMIT ' . $maxRes;
 
         $results = Db::rows($sql, $args);
+
+        // The posts corpus too. Mentions are people talking; sl_content
+        // is what the brands published -- tens of thousands of rows the
+        // old search never touched, so "BSRM" came back empty while
+        // fifty of their videos sat on file. A search that skips most
+        // of what we hold reads as broken, and effectively was.
+        $cw = []; $cargs = [];
+        foreach ($terms as $t) { $cw[] = '(ct.title LIKE ? OR ct.body LIKE ?)';
+                                 array_push($cargs, "%$t%", "%$t%"); }
+        $csql = "SELECT ct.id, ct.title, ct.platform, ct.permalink, ct.published_at,
+                        b.name AS brand_name, b.kind AS brand_kind,
+                        COALESCE(mm.views, mm.video_views) AS views, mm.engagement
+                   FROM sl_content ct
+                   JOIN sl_channel ch ON ch.id = ct.channel_id
+                   JOIN sl_brand b    ON b.id = ch.brand_id
+                   LEFT JOIN sl_content_metric mm ON mm.content_id = ct.id
+                        AND mm.snap_date = (SELECT MAX(m3.snap_date) FROM sl_content_metric m3
+                                             WHERE m3.content_id = ct.id)
+                  WHERE (" . implode(' OR ', $cw) . ")
+                    AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)";
+        array_push($cargs, $from, $to);
+        if ($platform !== '') { $csql .= ' AND ct.platform = ?'; $cargs[] = $platform; }
+        $posts = Db::rows($csql . ' ORDER BY ct.published_at DESC LIMIT ' . $maxRes, $cargs);
+
         $ran = ['terms' => $terms, 'platform' => $platform, 'from' => $from, 'to' => $to];
 
+        $hits = count($results) + count($posts);
         Db::run("INSERT INTO sl_search_log (user_id, platform, terms, date_from, date_to, max_results, hits, note)
                  VALUES (?,?,?,?,?,?,?,?)",
-            [Auth::id(), $platform, implode(', ', $terms), $from, $to, $maxRes, count($results),
-             count($results) === 0 ? 'No match in the collected corpus' : '']);
+            [Auth::id(), $platform, implode(', ', $terms), $from, $to, $maxRes, $hits,
+             $hits === 0 ? 'No match in the collected corpus' : '']);
     }
 }
 
@@ -152,13 +179,15 @@ shell_head('Quick search', 'search.php');
         </div>
       </div>
     <?php else: ?>
-      <?php card_open(count($results) . ' result(s)',
-          'for ' . e(implode(', ', $ran['terms'])) . ' · ' . e($ran['from']) . ' → ' . e($ran['to'])); ?>
-        <?php if (!$results): ?>
-          <?php notice('<strong>Nothing matched.</strong> That can mean the term genuinely does not '
+      <?php card_open(count($results) . ' mention(s)',
+          'people talking · for ' . e(implode(', ', $ran['terms'])) . ' · ' . e($ran['from']) . ' → ' . e($ran['to'])); ?>
+        <?php if (!$results && !$posts): ?>
+          <?php notice('<strong>Nothing matched anywhere.</strong> That can mean the term genuinely does not '
             . 'appear, or that we hold no data for that channel and window. Check '
             . '<a href="channels.php?access=UNRESOLVED">Channels</a> — a competitor with no account '
             . 'on file contributes nothing to any search.', 'warn'); ?>
+        <?php elseif (!$results): ?>
+          <p class="muted">No mention matched — but the posts below did.</p>
         <?php else: ?>
         <div class="tbl-wrap">
           <table class="tbl">
@@ -176,6 +205,34 @@ shell_head('Quick search', 'search.php');
                 <td><?= sentimentPill($r['sentiment'] ?? null) ?></td>
                 <td class="n"><?= num($r['engagement']) ?></td>
                 <td><?= evidenceLink($r['url'] ?? null, 'Open', $r['parent_url'] ?? null) ?></td>
+              </tr>
+            <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+        <?php endif; ?>
+      <?php card_close(); ?>
+
+      <?php card_open(count($posts) . ' post(s) & video(s)',
+          'what the brands themselves published, matching the same terms'); ?>
+        <?php if (!$posts): ?>
+          <p class="muted">No tracked post or video carries these terms in this window.</p>
+        <?php else: ?>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>Published</th><th>Brand</th><th>Post</th><th>Platform</th>
+              <th class="n">Views</th><th class="n">Eng.</th><th></th></tr></thead>
+            <tbody>
+            <?php foreach ($posts as $r): ?>
+              <tr>
+                <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M Y', strtotime((string)$r['published_at']))) ?></td>
+                <td style="font-size:12px"><strong><?= e((string)$r['brand_name']) ?></strong>
+                  <?= $r['brand_kind'] === 'OWN' ? ' <span class="pill pill--pos">ours</span>' : '' ?></td>
+                <td style="max-width:52ch"><?= e(mb_substr((string)$r['title'], 0, 140)) ?></td>
+                <td style="font-size:11.5px"><?= e(ucwords(strtolower((string)$r['platform']))) ?></td>
+                <td class="n"><?= $r['views'] === null ? '—' : num((int)$r['views']) ?></td>
+                <td class="n"><?= $r['engagement'] === null ? '—' : num((int)$r['engagement']) ?></td>
+                <td><?= $r['permalink'] ? '<a href="' . e((string)$r['permalink']) . '" target="_blank" rel="noopener">Open ↗</a>' : '' ?></td>
               </tr>
             <?php endforeach; ?>
             </tbody>

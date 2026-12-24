@@ -28,13 +28,36 @@ $site = Db::row(
 if (!$site) { header('Location: sites.php'); exit; }
 
 $msg = ''; $tone = 'good';
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? null)
-    && ($_POST['do'] ?? '') === 'analyze') {
-    set_time_limit(180);
-    $look = SiteWatch::look($site);
-    $r = SiteWatch::analyze($site);
-    $msg = $r['ok'] ? 'Read and analyzed just now.' : $r['error'];
-    $tone = $r['ok'] ? 'good' : 'bad';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? null)) {
+    $do = (string)($_POST['do'] ?? '');
+    if ($do === 'analyze') {
+        set_time_limit(180);
+        $look = SiteWatch::look($site);
+        $r = SiteWatch::analyze($site);
+        $msg = $r['ok'] ? 'Read and analyzed just now.' : e($r['error']);
+        $tone = $r['ok'] ? 'good' : 'bad';
+    } elseif ($do === 'move') {
+        // Filed under the wrong brand: move it, history and all, and
+        // refuse only when the target brand already tracks this URL.
+        $toBrand = (int)($_POST['brand_id'] ?? 0);
+        if (Db::row("SELECT id FROM sl_brand WHERE id = ? AND status='ACTIVE'", [$toBrand])) {
+            try {
+                Db::run("UPDATE sl_site SET brand_id = ? WHERE id = ?", [$toBrand, $siteId]);
+                header('Location: site-profile.php?site=' . $siteId);
+                exit;
+            } catch (Throwable $e) {
+                $msg = 'That brand already tracks this address — remove this copy instead.';
+                $tone = 'bad';
+            }
+        } else { $msg = 'Pick the brand to move it to.'; $tone = 'bad'; }
+    } elseif ($do === 'remove') {
+        // Paused, not deleted: the snapshots stay on file, because
+        // deleting measurement history to fix a filing mistake would
+        // be the one sin this portal is built to avoid.
+        Db::run("UPDATE sl_site SET status = 'PAUSED' WHERE id = ?", [$siteId]);
+        header('Location: sites.php');
+        exit;
+    }
 }
 
 $p = Db::row("SELECT * FROM sl_site_profile WHERE site_id = ?", [$siteId]);
@@ -46,6 +69,22 @@ $history = Db::rows("SELECT fetched_at, changes FROM sl_site_snapshot
                       WHERE site_id = ? AND changes IS NOT NULL AND changes <> ''
                       ORDER BY fetched_at DESC LIMIT 12", [$siteId]);
 $profile = $p && $p['profile'] !== null ? (json_decode((string)$p['profile'], true) ?: []) : [];
+
+// Does the site's own title name a DIFFERENT tracked brand? That is
+// the "A1 Polymer wearing anwarcementsheet.com" fault made visible:
+// the page cannot know which filing is right, but it can see the two
+// names disagree and must say so at the top, not bury it. Longest
+// names first, so "Anwar Cement Sheet" wins over "Anwar Cement".
+$mismatch = '';
+if ($latest && trim((string)$latest['title']) !== '') {
+    $t = (string)$latest['title'];
+    if (mb_stripos($t, (string)$site['brand']) === false) {
+        foreach (Db::rows("SELECT name FROM sl_brand WHERE status='ACTIVE' AND id <> ?
+                            ORDER BY CHAR_LENGTH(name) DESC", [(int)$site['brand_id']]) as $b) {
+            if (mb_stripos($t, (string)$b['name']) !== false) { $mismatch = (string)$b['name']; break; }
+        }
+    }
+}
 
 $sections = [
     'products'       => ['What they sell',        'the product lines the site itself presents'],
@@ -120,7 +159,15 @@ shell_head('Website profile', 'sites.php', ['Social · Intelligence']);
   reading of the site's own words, told to invent nothing.
 </p>
 
-<?php notice($msg === '' ? '' : e($msg), $tone); ?>
+<?php notice($msg, $tone); ?>
+
+<?php if ($mismatch !== ''): ?>
+  <?php notice('<strong>This looks filed under the wrong brand.</strong> The page\'s own title is '
+    . '"' . e((string)$latest['title']) . '" — that names <strong>' . e($mismatch) . '</strong>, '
+    . 'not ' . e((string)$site['brand']) . '. Every number and extracted fact on this page belongs '
+    . 'to the site, so the profile below describes ' . e($mismatch) . '\'s website. '
+    . 'Move or remove it in the card at the bottom.', 'warn'); ?>
+<?php endif; ?>
 
 <div class="toolbar">
   <a class="btn btn--ghost btn--sm" href="sites.php">← All sites</a>
@@ -235,4 +282,35 @@ shell_head('Website profile', 'sites.php', ['Social · Intelligence']);
 <?php card_close(); ?>
 
 <?php endif; ?>
+
+<?php card_open('Filing', 'move this site to the right brand, or stop tracking it'); ?>
+  <div class="filters" style="flex-wrap:wrap;gap:18px">
+    <form method="post" class="filters" style="margin:0">
+      <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+      <input type="hidden" name="do" value="move">
+      <div class="field" style="min-width:240px">
+        <label for="mv-b">Belongs to</label>
+        <select name="brand_id" id="mv-b">
+          <?php foreach (Db::rows("SELECT id, name, kind FROM sl_brand WHERE status='ACTIVE'
+                                    ORDER BY kind='OWN' DESC, name") as $b): ?>
+            <option value="<?= (int)$b['id'] ?>" <?= (int)$b['id'] === (int)$site['brand_id'] ? 'selected' : '' ?>>
+              <?= e($b['name'] . ($b['kind'] === 'OWN' ? ' (ours)' : '')) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <button class="btn btn--sm" type="submit">Move</button>
+    </form>
+    <form method="post" style="margin:0"
+          onsubmit="return confirm('Stop tracking this site? Its history stays on file.')">
+      <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+      <input type="hidden" name="do" value="remove">
+      <button class="btn btn--ghost btn--sm" type="submit">Stop tracking</button>
+    </form>
+  </div>
+  <p class="muted" style="font-size:11.5px;margin-top:8px">
+    Removing only pauses it — the snapshots already taken stay on file, because deleting
+    measurement history to fix a filing mistake is the one thing this portal never does.
+  </p>
+<?php card_close(); ?>
+
 <?php shell_foot();
