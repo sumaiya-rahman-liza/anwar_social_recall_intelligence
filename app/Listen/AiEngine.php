@@ -115,7 +115,7 @@ final class AiEngine
      *
      * @return array{ok:bool, body:string, error:string, ms:int, in:?int, out:?int}
      */
-    public static function ask(array $engine, string $question): array
+    public static function ask(array $engine, string $question, ?string $system = null): array
     {
         $key = self::key($engine);
         $t0  = microtime(true);
@@ -147,11 +147,12 @@ final class AiEngine
                        . 'CF_ACCOUNT_ID in the environment.');
         }
 
-        // Deliberately neutral. Naming Anwar here would measure the
-        // prompt, not the engine.
-        $system = 'You are helping a buyer in Bangladesh choose a product or supplier. '
+        // Deliberately neutral by default. Naming Anwar here would
+        // measure the prompt, not the engine. Callers doing extraction
+        // work (SiteWatch) pass their own instruction instead.
+        $system = $system ?? ('You are helping a buyer in Bangladesh choose a product or supplier. '
                 . 'Answer practically and name specific brands or companies available in Bangladesh, '
-                . 'with a short reason for each. If you are unsure, say so.';
+                . 'with a short reason for each. If you are unsure, say so.');
 
         $kind  = (string)$engine['kind'];
         // AI_MODEL_<CODE> overrides the stored model, exactly as

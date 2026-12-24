@@ -44,4 +44,10 @@ if (isset($opt['site'])) {
 $r = SiteWatch::sweep();
 $say(sprintf('%d site(s): %d read, %d changed since last look.', $r['sites'], $r['ok'], $r['changed']));
 foreach ($r['errors'] as $e) $say('  ! ' . $e);
+
+// Profiles: build the missing, rebuild the changed. A site that did
+// not move keeps last week's profile and costs no engine tokens.
+$a = SiteWatch::analyzeStale();
+$say(sprintf('%d profile(s) built or refreshed.', $a['analyzed']));
+foreach ($a['errors'] as $e) $say('  ! ' . $e);
 exit(0);

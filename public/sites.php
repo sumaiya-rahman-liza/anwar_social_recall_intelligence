@@ -30,6 +30,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             Db::run("INSERT INTO sl_site (brand_id, url) VALUES (?,?)
                      ON DUPLICATE KEY UPDATE status = 'ACTIVE'", [$brandId, mb_substr($url, 0, 300)]);
+            $newId = (int)Db::one("SELECT id FROM sl_site WHERE brand_id = ? AND url = ?",
+                [$brandId, mb_substr($url, 0, 300)], 0);
+            // Paste a link, get the A-to-Z: read and profile it right
+            // now, then land on the profile instead of back here.
+            if ($newId > 0) {
+                set_time_limit(180);
+                $full = Db::row("SELECT s.*, b.name AS brand_name FROM sl_site s
+                                   JOIN sl_brand b ON b.id = s.brand_id WHERE s.id = ?", [$newId]);
+                try { SiteWatch::look($full); SiteWatch::analyze($full); }
+                catch (Throwable $e) { error_log('sites add-analyze: ' . $e->getMessage()); }
+                header('Location: site-profile.php?site=' . $newId);
+                exit;
+            }
             $msg = 'Site tracked. It is read in every Saturday batch — or check it now below.';
         }
     } elseif (($_POST['do'] ?? '') === 'look') {
@@ -58,11 +71,13 @@ $unitSql = "(? = 0 OR b.sbu_id = ? OR EXISTS (
                WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
 $sites = Db::rows(
     "SELECT s.id, s.url, s.note, b.name AS brand, b.kind,
-            sn.fetched_at, sn.ok, sn.http_status, sn.title, sn.text_chars, sn.has_jsonld, sn.error
+            sn.fetched_at, sn.ok, sn.http_status, sn.title, sn.text_chars, sn.has_jsonld, sn.error,
+            p.score_structure, p.score_resource, p.score_coverage, p.stack, p.analyzed_at
        FROM sl_site s
        JOIN sl_brand b ON b.id = s.brand_id
        LEFT JOIN sl_site_snapshot sn ON sn.id =
             (SELECT MAX(id) FROM sl_site_snapshot WHERE site_id = s.id)
+       LEFT JOIN sl_site_profile p ON p.site_id = s.id
       WHERE s.status = 'ACTIVE' AND b.status = 'ACTIVE' AND $unitSql
       ORDER BY b.kind = 'OWN' DESC, sn.text_chars DESC",
     [$unit, $unit, $unit]);
@@ -138,7 +153,8 @@ if ($bars): ?>
     <table class="tbl">
       <thead><tr>
         <th>Brand</th><th>Site</th><th class="n">Readable chars</th><th>Structured data</th>
-        <th>Title the crawler sees</th><th>Last read</th><th></th>
+        <th class="n">Scores <span class="muted" style="font-weight:400">org·res·cov</span></th>
+        <th>Built with</th><th>Last read</th><th></th><th></th>
       </tr></thead>
       <tbody>
       <?php foreach ($sites as $s): ?>
@@ -153,9 +169,15 @@ if ($bars): ?>
           <td><?= $s['fetched_at'] === null ? '—'
                 : ((int)$s['has_jsonld'] ? '<span class="pill pill--pos">JSON-LD</span>'
                                          : '<span class="pill">none</span>') ?></td>
-          <td class="muted" style="font-size:11.5px;max-width:38ch"><?= e(mb_substr((string)($s['title'] ?? ''), 0, 80)) ?></td>
+          <td class="n"><?= $s['analyzed_at'] === null ? '<span class="muted">—</span>'
+                : '<strong>' . (int)$s['score_structure'] . '</strong>·'
+                  . (int)$s['score_resource'] . '·' . (int)$s['score_coverage'] ?></td>
+          <td class="muted" style="font-size:11px;max-width:24ch"><?=
+            e(implode(', ', array_slice(array_filter(array_map('trim',
+                explode(',', (string)($s['stack'] ?? '')))), 0, 3))) ?: '—' ?></td>
           <td class="muted" style="font-size:11.5px;white-space:nowrap">
             <?= $s['fetched_at'] === null ? 'never' : e(ago((string)$s['fetched_at'])) ?></td>
+          <td><a href="site-profile.php?site=<?= (int)$s['id'] ?>"><strong>A to Z →</strong></a></td>
           <td>
             <form method="post" style="margin:0">
               <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
@@ -166,7 +188,7 @@ if ($bars): ?>
           </td>
         </tr>
       <?php endforeach; if (!$sites): ?>
-        <tr><td colspan="7" class="muted">No sites tracked for this unit yet. Add one below.</td></tr>
+        <tr><td colspan="9" class="muted">No sites tracked for this unit yet. Add one below.</td></tr>
       <?php endif; ?>
       </tbody>
     </table>

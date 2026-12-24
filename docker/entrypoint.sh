@@ -306,6 +306,14 @@ else
   say "site watch tables already present, skipping 013"
 fi
 
+HAS_PROFILE=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_site_profile'" 2>/dev/null || echo 0)
+if [ "$HAS_PROFILE" = "0" ]; then
+  say "applying 014_site_profile.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/014_site_profile.sql || say "014 partially applied"
+else
+  say "site profile table already present, skipping 014"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
