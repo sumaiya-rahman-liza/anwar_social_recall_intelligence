@@ -64,6 +64,21 @@ Env::load(SL_ROOT . '/.env');
 // nothing read it; see Env::load() for the layering rules.
 Env::load(SL_ROOT . '/.env.local');
 
+// A strict script policy, for an unusual reason as much as the usual
+// one. Endpoint security on the office machines (Kaspersky) MITMs the
+// TLS and injects its own script into every page -- and on this
+// portal that script was EATING CLICKS: Read now, Search, Track this
+// site would randomly do nothing, with no error anywhere. With this
+// header the browser refuses any script that is not ours, injected or
+// otherwise, and the clicks reach the page again. 'unsafe-inline'
+// because the shell's own script is inline; img-src https: because
+// site profiles show rivals' logos from their own domains.
+if (PHP_SAPI !== 'cli' && !headers_sent()) {
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
+         . "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
+         . "connect-src 'self'; frame-ancestors 'self'; form-action 'self'");
+}
+
 if (!defined('NO_SESSION_REQUEST')) {
     if (session_status() !== PHP_SESSION_ACTIVE) {
         session_name('SLSESS');
