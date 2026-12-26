@@ -221,7 +221,8 @@ function emptyHint(array $f, string $what = 'mentions', int $showing = 0): void
 // the ANSWER ENGINES say about us. The second is a channel that
 // appears in no existing report and is growing fastest.
 const SL_NAV = [
-    ''                => [['index.php', 'Overview', 'grid'], ['weekly.php', 'Weekly report', 'doc'],
+    ''                => [['index.php', 'Overview', 'grid'], ['advisor.php', 'Advisor', 'bolt'],
+                          ['weekly.php', 'Weekly report', 'doc'],
                           ['reports.php', 'Custom reports', 'doc'],
                           ['search.php', 'Quick search', 'search']],
     'Social · Monitor'=> [['posts.php', 'Content performance', 'grid2'],

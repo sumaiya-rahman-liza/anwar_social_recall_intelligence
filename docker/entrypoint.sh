@@ -314,6 +314,14 @@ else
   say "site profile table already present, skipping 014"
 fi
 
+HAS_INSIGHT=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_insight'" 2>/dev/null || echo 0)
+if [ "$HAS_INSIGHT" = "0" ]; then
+  say "applying 016_insights.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/016_insights.sql || say "016 partially applied"
+else
+  say "insight ledger already present, skipping 016"
+fi
+
 HAS_ARM=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_brand_market' AND column_name='arm'" 2>/dev/null || echo 0)
 if [ "$HAS_ARM" = "0" ]; then
   say "applying 015_brand_arms.sql"
