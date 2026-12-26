@@ -13,6 +13,8 @@ $s     = $audit ? AiRecall::summary((int)$audit['id']) : null;
 $byOwner = ['OURS' => 0, 'RIVAL' => 0, 'OTHER' => 0];
 foreach ($doms as $d) $byOwner[$d['owner']] = ($byOwner[$d['owner']] ?? 0) + (int)$d['cited'];
 
+$arms = BrandRegistry::arms(Unit::id());
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 shell_head('Citations', 'ai-citations.php', ['AI Recall']);
 aiNav('ai-citations.php', $audit);
 ?>
@@ -57,7 +59,7 @@ aiNav('ai-citations.php', $audit);
       'is_own' => $d['owner'] === 'OURS',
       'colour' => $d['owner'] === 'OURS' ? Chart::SERIES[0]
                 : ($d['owner'] === 'RIVAL' ? Chart::NEG : Chart::NEUTRAL),
-      'sub'    => $d['owner'] === 'RIVAL' && $d['brand_name'] ? (string)$d['brand_name']
+      'sub'    => $d['owner'] === 'RIVAL' && $d['brand_name'] ? $bn($d['brand_id'] ?? 0, $d['brand_name'])
                 : ($d['owner'] === 'OURS' ? 'ours' : ''),
   ], array_slice($doms, 0, 20))) ?>
   <?= Chart::legend([
@@ -82,7 +84,7 @@ aiNav('ai-citations.php', $audit);
                 'RIVAL' => '<span class="pill pill--neg">Rival</span>',
                 default => '<span class="pill">Other</span>',
             }; ?></td>
-          <td class="muted" style="font-size:12px"><?= e((string)($d['brand_name'] ?? '')) ?: '—' ?></td>
+          <td class="muted" style="font-size:12px"><?= ($d['brand_name'] ?? '') === '' ? '—' : e($bn($d['brand_id'] ?? 0, $d['brand_name'])) ?></td>
           <td class="n"><strong><?= (int)$d['cited'] ?></strong></td>
           <td class="n"><?= (int)$d['answers'] ?></td>
           <td><a href="https://<?= e((string)$d['domain']) ?>" target="_blank" rel="noopener noreferrer" class="ev">Visit</a></td>

@@ -60,11 +60,13 @@ $sov = Db::rows(
         AND s.period_start = ? AND s.platform = 'ALL'
       ORDER BY s.engagement DESC", [$brandId, $month]);
 
-layout_head((string)$brand['name'], $own ? 'index.php' : 'sov.php');
+$armsB = BrandRegistry::arms(Unit::id());
+$brandShown = $armsB[(int)$brand['id']] ?? (string)$brand['name'];
+layout_head($brandShown, $own ? 'index.php' : 'sov.php');
 ?>
 
 <div class="pagehead">
-  <h1><?= e((string)$brand['name']) ?>
+  <h1><?= e($brandShown) ?>
     <?= $own ? '<span class="badge badge--measured">Anwar</span>'
              : '<span class="badge badge--blind">Competitor</span>' ?></h1>
   <p class="sub">

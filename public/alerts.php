@@ -32,6 +32,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $open  = AlertEngine::open($unit ?: null, 60);
+$arms = BrandRegistry::arms($unit);
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
+
 $rules = Db::rows("SELECT * FROM sl_alert_rule WHERE sbu_id IS NULL OR sbu_id = ? ORDER BY kind", [$unit]);
 $recent = Db::rows(
     "SELECT a.*, b.name AS brand_name FROM sl_alert a
@@ -97,7 +100,7 @@ shell_head('Alarms', 'alerts.php', ['Action']);
     <p class="alert__b"><?= e((string)$a['body']) ?></p>
 
     <div class="kan__meta">
-      <?php if ($a['brand_name']): ?><span class="pill"><?= e((string)$a['brand_name']) ?></span><?php endif; ?>
+      <?php if ($a['brand_name']): ?><span class="pill"><?= e($bn($a['brand_id'] ?? 0, $a['brand_name'])) ?></span><?php endif; ?>
       <?php if ($a['observed'] !== null): ?>
         <span class="pill">observed <?= e(rtrim(rtrim(number_format((float)$a['observed'], 2), '0'), '.')) ?></span>
       <?php endif; ?>
@@ -130,7 +133,7 @@ shell_head('Alarms', 'alerts.php', ['Action']);
           <?php foreach ($evidence as $m): ?>
             <tr>
               <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M, H:i', strtotime((string)$m['said_at']))) ?></td>
-              <td style="font-size:12px"><?= e((string)($m['brand_name'] ?? '—')) ?></td>
+              <td style="font-size:12px"><?= ($m['brand_name'] ?? null) === null ? '—' : e($bn($m['brand_id'] ?? 0, $m['brand_name'])) ?></td>
               <td style="font-size:12px"><?= e((string)$m['author']) ?></td>
               <td style="max-width:46ch"><?= e(mb_substr((string)$m['body'], 0, 200)) ?></td>
               <td style="font-size:11.5px"><?= e((string)$m['platform']) ?></td>

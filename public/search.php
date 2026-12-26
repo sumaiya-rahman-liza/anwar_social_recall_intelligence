@@ -57,7 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? nu
         foreach ($terms as $t) { $cw[] = '(ct.title LIKE ? OR ct.body LIKE ?)';
                                  array_push($cargs, "%$t%", "%$t%"); }
         $csql = "SELECT ct.id, ct.title, ct.platform, ct.permalink, ct.published_at,
-                        b.name AS brand_name, b.kind AS brand_kind,
+                        b.id AS brand_id, b.name AS brand_name, b.kind AS brand_kind,
                         COALESCE(mm.views, mm.video_views) AS views, mm.engagement
                    FROM sl_content ct
                    JOIN sl_channel ch ON ch.id = ct.channel_id
@@ -66,8 +66,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? nu
                         AND mm.snap_date = (SELECT MAX(m3.snap_date) FROM sl_content_metric m3
                                              WHERE m3.content_id = ct.id)
                   WHERE (" . implode(' OR ', $cw) . ")
-                    AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)";
-        array_push($cargs, $from, $to);
+                    AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
+                    AND (? = 0 OR ch.sbu_id IS NULL OR ch.sbu_id = ?)";
+        array_push($cargs, $from, $to, Unit::id(), Unit::id());
         if ($platform !== '') { $csql .= ' AND ct.platform = ?'; $cargs[] = $platform; }
         $posts = Db::rows($csql . ' ORDER BY ct.published_at DESC LIMIT ' . $maxRes, $cargs);
 
@@ -83,6 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? nu
 
 $history = Db::rows("SELECT * FROM sl_search_log ORDER BY ran_at DESC LIMIT 40");
 
+$arms = BrandRegistry::arms(Unit::id());
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 shell_head('Quick search', 'search.php');
 ?>
 
@@ -196,7 +199,7 @@ shell_head('Quick search', 'search.php');
             <?php foreach ($results as $r): ?>
               <tr>
                 <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M, H:i', strtotime((string)$r['said_at']))) ?></td>
-                <td style="font-size:12px"><?= e((string)($r['brand_name'] ?? '—')) ?></td>
+                <td style="font-size:12px"><?= ($r['brand_name'] ?? null) === null ? '—' : e($bn($r['brand_id'] ?? 0, $r['brand_name'])) ?></td>
                 <td style="font-size:12px"><?= e((string)$r['author']) ?></td>
                 <td style="max-width:52ch"><?= e(mb_substr((string)$r['body'], 0, 240)) ?></td>
                 <td style="font-size:11.5px"><?= e((string)$r['platform']) ?>
@@ -226,7 +229,7 @@ shell_head('Quick search', 'search.php');
             <?php foreach ($posts as $r): ?>
               <tr>
                 <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M Y', strtotime((string)$r['published_at']))) ?></td>
-                <td style="font-size:12px"><strong><?= e((string)$r['brand_name']) ?></strong>
+                <td style="font-size:12px"><strong><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'])) ?></strong>
                   <?= $r['brand_kind'] === 'OWN' ? ' <span class="pill pill--pos">ours</span>' : '' ?></td>
                 <td style="max-width:52ch"><?= e(mb_substr((string)$r['title'], 0, 140)) ?></td>
                 <td style="font-size:11.5px"><?= e(ucwords(strtolower((string)$r['platform']))) ?></td>

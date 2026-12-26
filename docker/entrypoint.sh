@@ -338,6 +338,14 @@ else
   say "site unit pin already present, skipping 017"
 fi
 
+HAS_CHANSBU=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_channel' AND column_name='sbu_id'" 2>/dev/null || echo 0)
+if [ "$HAS_CHANSBU" = "0" ]; then
+  say "applying 018_channel_unit.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/018_channel_unit.sql || say "018 partially applied"
+else
+  say "channel unit pin already present, skipping 018"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's

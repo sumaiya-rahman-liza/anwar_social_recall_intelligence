@@ -19,6 +19,9 @@ $filter = in_array($_GET['f'] ?? '', ['ALL', 'OURS', 'NOT', 'NOBODY'], true) ? $
 $brandId = (int)($_GET['brand'] ?? 0);
 
 $answers = $audit ? AiRecall::answers((int)$audit['id'], $filter, 150) : [];
+$arms = BrandRegistry::arms(Unit::id());
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
+
 
 if ($brandId > 0 && $answers) {
     $keep = Db::rows("SELECT DISTINCT answer_id FROM sl_ai_brand_mention
@@ -140,7 +143,7 @@ aiNav('ai-answers.php', $audit);
           <?php foreach ($named as $b): ?>
             <div class="kv">
               <span><?= (int)$b['rank_pos'] ?>. <strong style="color:<?= (int)$b['is_ours'] ? 'var(--series-1)' : 'var(--ink)' ?>">
-                <?= e((string)$b['brand_name']) ?></strong></span>
+                <?= e($bn($b['brand_id'], $b['brand_name'])) ?></strong></span>
               <span><?= stancePill((string)$b['stance']) ?></span>
             </div>
           <?php endforeach; ?>

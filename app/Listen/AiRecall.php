@@ -856,7 +856,7 @@ final class AiRecall
     public static function citationsByDomain(int $auditId, int $limit = 40): array
     {
         return Db::rows(
-            "SELECT c.domain, c.owner, MAX(b.name) AS brand_name,
+            "SELECT c.domain, c.owner, MAX(b.name) AS brand_name, MAX(c.brand_id) AS brand_id,
                     COUNT(*) AS cited,
                     COUNT(DISTINCT c.answer_id) AS answers
                FROM sl_ai_citation c

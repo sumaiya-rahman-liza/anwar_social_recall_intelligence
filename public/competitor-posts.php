@@ -26,10 +26,15 @@ $unit = (int)$f['unit'];
 $arms = BrandRegistry::arms($unit);
 $bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
+// The brand scope, AND the channel pin: a channel pinned to another
+// unit (a conglomerate's cement account) keeps its posts out of this
+// unit's competitor numbers, exactly as pinned sites stay out of the
+// wrong Website watch list.
 $unitSql = "(? = 0 OR b.sbu_id = ? OR EXISTS (
               SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
-               WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
-$unitArgs = [$unit, $unit, $unit];
+               WHERE bm.brand_id = b.id AND mk.sbu_id = ?))
+            AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)";
+$unitArgs = [$unit, $unit, $unit, $unit, $unit];
 
 $platSql = ''; $platArgs = [];
 if ($f['platform']) {

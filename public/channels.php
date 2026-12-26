@@ -96,6 +96,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 BrandRegistry::setHandle($channelId, $handle, $extId, $url, $access,
                     !empty($_POST['verified']) || isset($ytResolved), $userId);
+                // The unit pin: which unit's numbers this account's
+                // content counts into. 0 = wherever the brand competes.
+                $pin = (int)($_POST['sbu_pin'] ?? 0);
+                Db::run("UPDATE sl_channel SET sbu_id = ? WHERE id = ?",
+                    [$pin > 0 ? $pin : null, $channelId]);
                 $msg = 'Saved. It will be read on the next sync.';
 
                 // Pull straight away for YouTube. The feed costs
@@ -139,7 +144,7 @@ $fKind     = strtoupper((string)($_GET['kind'] ?? ''));
 $fQuery    = trim((string)($_GET['q'] ?? ''));
 
 $sql = "SELECT c.id AS channel_id, c.platform, c.access, c.handle, c.external_id, c.url,
-               c.verified, c.last_sync_at, c.last_ok_at, c.last_error,
+               c.sbu_id AS chan_sbu, c.verified, c.last_sync_at, c.last_ok_at, c.last_error,
                b.id AS brand_id, b.name AS brand_name, b.kind AS brand_kind,
                b.company, b.notes, b.sbu_id,
                (SELECT followers FROM sl_channel_snapshot s
@@ -325,6 +330,16 @@ layout_head('Channels', 'channels.php');
                 <label>Platform ID</label>
                 <input type="text" name="external_id" value="<?= e((string)$c['external_id']) ?>"
                        placeholder="<?= $c['platform'] === 'YOUTUBE' ? 'UC…' : 'numeric id' ?>">
+              </div>
+              <div class="field">
+                <label>Counts into</label>
+                <select name="sbu_pin">
+                  <option value="0" <?= ($c['chan_sbu'] ?? null) === null ? 'selected' : '' ?>>Every unit the brand fights in</option>
+                  <?php foreach (Db::rows("SELECT id, name FROM aop_mkt.sbu ORDER BY id") as $uu): ?>
+                    <option value="<?= (int)$uu['id'] ?>" <?= (int)($c['chan_sbu'] ?? 0) === (int)$uu['id'] ? 'selected' : '' ?>>
+                      <?= e((string)$uu['name']) ?> only</option>
+                  <?php endforeach; ?>
+                </select>
               </div>
               <div class="field">
                 <label>How it is read</label>

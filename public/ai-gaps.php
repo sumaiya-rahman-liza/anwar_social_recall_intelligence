@@ -46,6 +46,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['do'] ?? '') === 'demand') 
 
 $audit = aiAudit();
 $board = $audit ? AiRecall::gapBoard((int)$audit['id']) : [];
+// 'Akij' as a top rival is ambiguous; the arm map says which Akij.
+$armsN = BrandRegistry::armsByName(Unit::id());
+$rn = static fn($name) => $armsN[(string)$name] ?? (string)$name;
 $demand = Db::rows("SELECT * FROM sl_search_demand ORDER BY monthly_searches DESC LIMIT 30");
 
 $buckets = ['RIVAL_PICKED' => [], 'ABSENT' => [], 'OPEN' => [], 'WIN' => []];
@@ -123,10 +126,10 @@ aiNav('ai-gaps.php', $audit);
               <strong><?= e(Unit::name()) ?></strong>
               <span class="muted">(<?= (int)$r['our_rec'] ?> of <?= (int)$r['answers'] ?>)</span>
             <?php elseif ($r['top_rival'] !== null && (int)$r['rival_rec'] > 0): ?>
-              <strong><?= e((string)$r['top_rival']) ?></strong>
+              <strong><?= e($rn($r['top_rival'])) ?></strong>
               <span class="muted">(<?= (int)$r['rival_rec'] ?> rival pick(s))</span>
             <?php elseif ($r['top_rival'] !== null): ?>
-              <span class="muted"><?= e((string)$r['top_rival']) ?> named, nobody picked</span>
+              <span class="muted"><?= e($rn($r['top_rival'])) ?> named, nobody picked</span>
             <?php else: ?>
               <span class="muted">nobody</span>
             <?php endif; ?>

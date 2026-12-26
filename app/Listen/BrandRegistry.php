@@ -99,6 +99,25 @@ final class BrandRegistry
      * before printing a competitor's name. Brands whose plain name is
      * already unambiguous are simply absent.
      */
+    /** Same map, keyed by the bare brand name -- for strings that
+     *  arrive without an id, like a gap board's top rival. */
+    public static function armsByName(int $sbuId): array
+    {
+        if ($sbuId <= 0) return [];
+        $out = [];
+        try {
+            foreach (Db::rows(
+                "SELECT DISTINCT b.name, bm.arm FROM sl_brand_market bm
+                   JOIN sl_market mk ON mk.id = bm.market_id
+                   JOIN sl_brand b   ON b.id = bm.brand_id
+                  WHERE mk.sbu_id = ? AND bm.arm <> ''", [$sbuId]) as $r) {
+                $out[(string)$r['name']] = (string)$r['arm'];
+            }
+        } catch (Throwable) {
+        }
+        return $out;
+    }
+
     public static function arms(int $sbuId): array
     {
         if ($sbuId <= 0) return [];

@@ -61,10 +61,11 @@ $content = static function (int $unit, string $from, string $to) use ($metricJoi
            $metricJoin
           WHERE b.status = 'ACTIVE'
             AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
+            AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)
             AND (? = 0 OR b.sbu_id = ? OR EXISTS (
                   SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
                    WHERE bm.brand_id = b.id AND mk.sbu_id = ?))
-          GROUP BY b.kind", [$from, $to, $unit, $unit, $unit]);
+          GROUP BY b.kind", [$from, $to, $unit, $unit, $unit, $unit, $unit]);
     $out = ['OWN' => ['posts' => 0, 'eng' => 0], 'COMPETITOR' => ['posts' => 0, 'eng' => 0]];
     foreach ($rows as $r) {
         if (isset($out[(string)$r['kind']])) {

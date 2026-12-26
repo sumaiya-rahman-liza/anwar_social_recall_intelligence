@@ -37,6 +37,8 @@ $meta = [
     'COMPLETED'    => ['Completed',    'var(--good)'],
 ];
 
+$arms = BrandRegistry::arms(Unit::id());
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 shell_head('Opportunities', 'opportunities.php', ['Action']);
 ?>
 
@@ -74,7 +76,7 @@ shell_head('Opportunities', 'opportunities.php', ['Action']);
           <h3 class="kan__t"><?php if (!empty($o['source_url'])): ?><a href="<?= e((string)$o['source_url']) ?>" target="_blank" rel="noopener"><?= e((string)$o['title']) ?> ↗</a><?php else: ?><?= e((string)$o['title']) ?><?php endif; ?></h3>
           <p class="kan__b"><?= e((string)$o['body']) ?></p>
           <div class="kan__meta">
-            <?php if ($o['brand_name']): ?><span class="pill"><?= e((string)$o['brand_name']) ?></span><?php endif; ?>
+            <?php if ($o['brand_name']): ?><span class="pill"><?= e($bn($o['brand_id'] ?? 0, $o['brand_name'])) ?></span><?php endif; ?>
             <?= riskPill((string)$o['risk']) ?>
             <span class="pill pill--<?= $o['relevance'] === 'STRONG' ? 'pos' : 'neu' ?>">
               <?= e(ucfirst(strtolower((string)$o['relevance']))) ?> relevance</span>
@@ -121,7 +123,7 @@ shell_head('Opportunities', 'opportunities.php', ['Action']);
             <td class="muted" style="font-size:11.5px"><?= e(ucfirst(strtolower((string)$o['kind']))) ?></td>
             <td style="max-width:52ch"><strong><?= e((string)$o['title']) ?></strong>
               <br><span class="muted" style="font-size:11.5px"><?= e(mb_substr((string)$o['body'], 0, 150)) ?></span></td>
-            <td style="font-size:12px"><?= e((string)($o['brand_name'] ?? '—')) ?></td>
+            <td style="font-size:12px"><?= ($o['brand_name'] ?? null) === null ? '—' : e($bn($o['brand_id'] ?? 0, $o['brand_name'])) ?></td>
             <td><?= riskPill((string)$o['risk']) ?></td>
             <td><?= e(ucfirst(strtolower((string)$o['relevance']))) ?></td>
             <td style="font-size:12px"><?= e((string)$o['assigned_to']) ?: '—' ?></td>

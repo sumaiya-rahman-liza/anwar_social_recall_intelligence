@@ -15,7 +15,11 @@ if (!Db::installed()) {
 }
 
 $scope = Auth::scope();
-$f     = Insights::filter($_GET, $scope, 365);   // an overview's job is the year
+$f     = Insights::filter($_GET, $scope, 365);
+// Conglomerates by their arm in this unit ('Akij Cement', not 'Akij').
+$arms = BrandRegistry::arms((int)($f['unit'] ?? 0));
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
+   // an overview's job is the year
 $prev  = Insights::previous($f);
 
 SyncRunner::catchUp();
@@ -101,7 +105,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
 
   kpi('Our share of voice', pct($ourShare),
       pointsChip($ourShare - $wasShare),
-      $leader ? ('Loudest: <strong>' . e((string)$leader['name']) . '</strong> at '
+      $leader ? ('Loudest: <strong>' . e($bn($leader['id'], $leader['name'])) . '</strong> at '
                 . pct(round(100 * (int)$leader['mentions'] / $totalM))) : '');
 
   kpi('People reached', num($now['reach']),
@@ -156,7 +160,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
       if ($leader && $ourBest && (int)$leader['id'] !== (int)$ourBest['id']) {
           $gap = round(100 * ((int)$leader['mentions'] - (int)$ourBest['mentions']) / $totalM, 1);
           miniStat('Behind the leader', '−' . number_format($gap, 1) . ' pts',
-              '<span class="chip chip--flat">' . e((string)$leader['name']) . '</span>');
+              '<span class="chip chip--flat">' . e($bn($leader['id'], $leader['name'])) . '</span>');
       }
       miniStat('Brands tracked', (string)count($sov));
       ?>
@@ -164,7 +168,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
     <?php
     $slices = [];
     foreach (array_slice($sov, 0, 7) as $i => $b) {
-        $slices[] = ['label' => $b['name'], 'value' => (int)$b['mentions'],
+        $slices[] = ['label' => $bn($b['id'], $b['name']), 'value' => (int)$b['mentions'],
                      'colour' => $b['kind'] === 'OWN' ? Chart::SERIES[0] : Chart::colour($i + 1)];
     }
     $rest = array_slice($sov, 7);
@@ -246,7 +250,7 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
       <?php foreach ($sov as $b):
         $own = $b['kind'] === 'OWN'; ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
-          <td><a href="brand.php?id=<?= (int)$b['id'] ?>&<?= e(fq($f)) ?>"><?= e((string)$b['name']) ?></a></td>
+          <td><a href="brand.php?id=<?= (int)$b['id'] ?>&<?= e(fq($f)) ?>"><?= e($bn($b['id'], $b['name'])) ?></a></td>
           <td><?= $own ? '<span class="pill pill--pos">Anwar</span>' : '<span class="pill">Competitor</span>' ?></td>
           <td class="n"><?= num($b['mentions']) ?></td>
           <td class="n"><strong><?= pct(round(100 * (int)$b['mentions'] / $totalM, 1)) ?></strong></td>

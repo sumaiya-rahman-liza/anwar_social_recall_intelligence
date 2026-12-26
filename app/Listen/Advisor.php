@@ -117,9 +117,11 @@ final class Advisor
             }
         }
         arsort($topRival);
+        $armsN = BrandRegistry::armsByName($unit);
         $out = [];
         if ($buckets['RIVAL_PICKED'] > 0) {
             $rv = array_key_first($topRival);
+            if ($rv !== null) $rv = $armsN[$rv] ?? $rv;
             $out[] = ['ACT', 'ai', $unit,
                 sprintf('%d question(s) where AI sends %s\'s buyers to a rival', $buckets['RIVAL_PICKED'], $name),
                 sprintf('Most often to %s. Each is a buyer who asked, got a confident answer, and it '
@@ -151,9 +153,10 @@ final class Advisor
                JOIN sl_channel c ON c.id = ct.channel_id
                JOIN sl_brand b   ON b.id = c.brand_id
               WHERE b.status = 'ACTIVE' AND ct.published_at > (NOW() - INTERVAL 28 DAY)
+                AND (c.sbu_id IS NULL OR c.sbu_id = ?)
                 AND (b.sbu_id = ? OR EXISTS (SELECT 1 FROM sl_brand_market bm
                        JOIN sl_market mk ON mk.id = bm.market_id
-                      WHERE bm.brand_id = b.id AND mk.sbu_id = ?))", [$unit, $unit]) ?: [];
+                      WHERE bm.brand_id = b.id AND mk.sbu_id = ?))", [$unit, $unit, $unit]) ?: [];
         $own = (int)($r['own_posts'] ?? 0);
         $rivals = max(1, (int)($r['rivals'] ?? 0));
         $rivalAvg = (int)($r['rival_posts'] ?? 0) / $rivals;
@@ -259,10 +262,11 @@ final class Advisor
                                         WHERE m2.content_id = ct.id)
               WHERE b.status = 'ACTIVE' AND ct.published_at > (NOW() - INTERVAL 63 DAY)
                 AND ct.published_at < (CURDATE() - INTERVAL (DAYOFWEEK(CURDATE()) - 1) DAY)
+                AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)
                 AND (? = 0 OR b.sbu_id = ? OR EXISTS (SELECT 1 FROM sl_brand_market bm
                        JOIN sl_market mk ON mk.id = bm.market_id
                       WHERE bm.brand_id = b.id AND mk.sbu_id = ?))
-              GROUP BY wk, b.kind ORDER BY wk", [$unit, $unit, $unit]);
+              GROUP BY wk, b.kind ORDER BY wk", [$unit, $unit, $unit, $unit, $unit]);
 
         $series = ['OWN' => [], 'COMPETITOR' => []];
         foreach ($rows as $r) $series[(string)$r['kind']][(string)$r['wk']] = (float)$r['eng'];

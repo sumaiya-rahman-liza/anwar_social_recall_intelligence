@@ -23,6 +23,10 @@ Auth::require();
 
 $f    = Insights::filter($_GET, Auth::scope());
 $unit = Unit::id();
+// Arm names for conglomerates; the channel pin keeps a pinned
+// channel's posts inside its own unit's view.
+$arms = BrandRegistry::arms($unit);
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
 $whose    = ($_GET['whose'] ?? 'OWN') === 'ALL' ? 'ALL' : 'OWN';
 $platform = strtoupper((string)($_GET['plat'] ?? ''));
@@ -41,8 +45,9 @@ $sql = "SELECT ct.id, ct.ext_id, ct.platform, ct.published_at, ct.kind, ct.title
           LEFT JOIN sl_content_metric m
                  ON m.content_id = ct.id
                 AND m.snap_date = (SELECT MAX(snap_date) FROM sl_content_metric WHERE content_id = ct.id)
-         WHERE ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)";
-$args = [$f['from'], $f['to']];
+         WHERE ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
+           AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)";
+$args = [$f['from'], $f['to'], $unit, $unit];
 
 if ($whose === 'OWN') $sql .= " AND b.kind = 'OWN'";
 if ($platform !== '') { $sql .= " AND ct.platform = ?"; $args[] = $platform; }
@@ -176,7 +181,7 @@ shell_head('Content performance', 'posts.php', ['Monitor']);
             </div>
             <div class="pmeta">
               <?= e($kind !== '' ? ucfirst(strtolower($kind)) : 'Post') ?>
-              · <?= e((string)$p['brand_name']) ?>
+              · <?= e($bn($p['brand_id'], $p['brand_name'])) ?>
               · <?= e((string)$p['platform']) ?>
               <?php if ($p['duration_s']): ?>
                 · <?= e(gmdate((int)$p['duration_s'] >= 3600 ? 'H:i:s' : 'i:s', (int)$p['duration_s'])) ?>

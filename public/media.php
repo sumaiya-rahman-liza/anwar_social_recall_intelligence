@@ -21,6 +21,9 @@ $posW = array_sum(array_column($outPrev, 'pos'));
 $negW = array_sum(array_column($outPrev, 'neg'));
 
 $stories = Insights::mediaStories($f, 40);
+$arms = BrandRegistry::arms((int)($f['unit'] ?? 0));
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
+
 
 $labels = array_map(static fn($r) => date('M j', strtotime((string)$r['d'])), $daily);
 $worst = null;
@@ -105,7 +108,7 @@ shell_head('Media', 'media.php', ['Monitor']);
             <?php if ($s['url']): ?><a href="<?= e((string)$s['url']) ?>" target="_blank" rel="noopener"><?= e((string)$s['headline']) ?></a>
             <?php else: ?><?= e((string)$s['headline']) ?><?php endif; ?>
           </td>
-          <td style="font-size:12px"><?= e((string)($s['brand_name'] ?? '—')) ?></td>
+          <td style="font-size:12px"><?= ($s['brand_name'] ?? null) === null ? '—' : e($bn($s['brand_id'], $s['brand_name'])) ?></td>
           <td><?= sentimentPill((string)$s['sentiment']) ?></td>
         </tr>
       <?php endforeach; ?>

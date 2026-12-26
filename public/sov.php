@@ -8,6 +8,9 @@ Auth::require();
 $scope   = Auth::scope();
 $unit    = Unit::id();
 $markets = BrandRegistry::markets($scope, $unit);
+$arms = BrandRegistry::arms($unit);
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
+
 
 $marketId = (int)($_GET['market'] ?? 0);
 if (!$marketId && $markets) $marketId = (int)$markets[0]['id'];
@@ -148,7 +151,7 @@ layout_head('Share of voice', 'sov.php');
       </p>
       <?php
       barchart(array_map(static fn($r) => [
-          'name'   => $r['brand_name'],
+          'name'   => $bn($r['brand_id'], $r['brand_name']),
           'value'  => $r['sov_pct'],
           'is_own' => $r['kind'] === 'OWN',
           'sub'    => num($r['posts']) . ' post(s) · ' . num($r['engagement']) . ' eng.',
@@ -170,7 +173,7 @@ layout_head('Share of voice', 'sov.php');
       </p>
       <?php
       barchart(array_map(static fn($r) => [
-          'name'   => $r['brand_name'],
+          'name'   => $bn($r['brand_id'], $r['brand_name']),
           'value'  => $r['reach_sov_pct'],
           'is_own' => $r['kind'] === 'OWN',
           'sub'    => $r['kind'] === 'OWN' ? 'measured' : 'estimated',
@@ -205,7 +208,7 @@ layout_head('Share of voice', 'sov.php');
                    ? null : (int)($r['reach_known'] ?? 0) + (int)($r['reach_est'] ?? 0);
         ?>
           <tr<?= $own ? ' class="is-own"' : '' ?>>
-            <td><a href="brand.php?id=<?= (int)$r['brand_id'] ?>&market=<?= $marketId ?>"><?= e((string)$r['brand_name']) ?></a></td>
+            <td><a href="brand.php?id=<?= (int)$r['brand_id'] ?>&market=<?= $marketId ?>"><?= e($bn($r['brand_id'], $r['brand_name'])) ?></a></td>
             <td class="muted" style="font-size:12px"><?= e((string)$r['company']) ?: '—' ?></td>
             <td class="n"><?= num($r['followers']) ?></td>
             <td class="n"><?= num($r['posts']) ?></td>

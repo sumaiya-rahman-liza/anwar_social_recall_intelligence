@@ -51,6 +51,8 @@ $guardrails = [
     'Every factual claim must name the source it came from.',
 ];
 
+$arms = BrandRegistry::arms(Unit::id());
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 shell_head('Reply agent', 'reply.php', ['Action']);
 ?>
 
@@ -180,7 +182,7 @@ shell_head('Reply agent', 'reply.php', ['Action']);
       <h3>Activity</h3>
       <div class="kvs">
         <div class="kv"><span>Detected</span><span><?= $current['said_at'] ? e(date('M j, g:i A', strtotime((string)$current['said_at']))) : '—' ?></span></div>
-        <div class="kv"><span>Brand</span><span><?= e((string)($current['brand_name'] ?? '—')) ?></span></div>
+        <div class="kv"><span>Brand</span><span><?= ($current['brand_name'] ?? null) === null ? '—' : e($bn($current['brand_id'] ?? 0, $current['brand_name'])) ?></span></div>
         <div class="kv"><span>Category</span><span><?= e((string)$current['category']) ?: '—' ?></span></div>
         <div class="kv"><span>Risk</span><span><?= riskPill((string)$current['risk']) ?></span></div>
       </div>

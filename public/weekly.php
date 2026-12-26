@@ -49,9 +49,11 @@ $unitArgs = [$unit, $unit, $unit];
 
 $metricJoin = "LEFT JOIN sl_content_metric m ON m.content_id = ct.id
             AND m.snap_date = (SELECT MAX(m2.snap_date) FROM sl_content_metric m2 WHERE m2.content_id = ct.id)";
+// Channels pinned to another unit stay out of this unit's totals.
+$chanPin = " AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)";
 
 /** Content totals for one window, split ours / rivals. */
-$contentWeek = static function (string $from, string $to) use ($unitSql, $unitArgs, $metricJoin): array {
+$contentWeek = static function (string $from, string $to) use ($unitSql, $unitArgs, $metricJoin, $chanPin, $unit): array {
     $rows = Db::rows(
         "SELECT b.kind,
                 COUNT(DISTINCT ct.id) posts,
@@ -64,9 +66,9 @@ $contentWeek = static function (string $from, string $to) use ($unitSql, $unitAr
            $metricJoin
           WHERE b.status = 'ACTIVE'
             AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
-            AND $unitSql
+            AND $unitSql $chanPin
           GROUP BY b.kind",
-        array_merge([$from, $to], $unitArgs));
+        array_merge([$from, $to], $unitArgs, [$unit, $unit]));
     $out = ['OWN' => ['posts' => 0, 'eng' => 0, 'views' => 0, 'reach' => 0],
             'COMPETITOR' => ['posts' => 0, 'eng' => 0, 'views' => 0, 'reach' => 0]];
     foreach ($rows as $r) {
@@ -131,9 +133,9 @@ $weekly = Db::rows(
        $metricJoin
       WHERE b.status = 'ACTIVE'
         AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
-        AND $unitSql
+        AND $unitSql $chanPin
       GROUP BY wk, b.kind ORDER BY wk",
-    array_merge([$since, $end], $unitArgs));
+    array_merge([$since, $end], $unitArgs, [$unit, $unit]));
 
 $weeks = [];
 for ($i = 11; $i >= 0; $i--) $weeks[date('Y-m-d', strtotime($end . " -$i weeks"))] = true;
