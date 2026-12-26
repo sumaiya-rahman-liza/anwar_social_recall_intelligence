@@ -41,15 +41,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Anwar Social Listening</title>
-<link rel="stylesheet" href="assets/app.css?v=3">
+<link rel="icon" type="image/png" href="assets/anwar-logo.png">
+<link rel="stylesheet" href="assets/app.css?v=4">
 </head>
 <body>
 <div class="login-wrap">
   <div class="login">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
-      <span style="width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--series-1),var(--series-3))"></span>
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+      <img src="assets/anwar-logo.png" alt="Anwar Group"
+           style="height:44px;width:auto;background:#fff;border-radius:8px;padding:4px 8px">
       <div>
-        <h1 style="margin:0">Anwar Social Listening</h1>
+        <h1 style="margin:0">Social Listening</h1>
         <p class="muted" style="margin:0;font-size:12px">Competitive social intelligence</p>
       </div>
     </div>

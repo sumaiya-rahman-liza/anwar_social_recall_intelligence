@@ -359,14 +359,18 @@ function shell_head(string $title, string $active, array $crumbs = []): void
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= e($title) ?> · Anwar Social Listening</title>
-<link rel="stylesheet" href="assets/app.css?v=3">
+<link rel="icon" type="image/png" href="assets/anwar-logo.png">
+<link rel="stylesheet" href="assets/app.css?v=4">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <aside class="side" id="side">
-  <div class="side__brand">
-    <span class="side__mark" aria-hidden="true"></span>
-    <span class="side__name">Anwar <strong>Listening</strong></span>
+  <div class="side__brand side__brand--logo">
+    <?php /* The real mark, on a white chip so the red survives dark
+             mode. The caption keeps saying what THIS portal is --
+             the logo says whose it is. */ ?>
+    <img class="side__logo" src="assets/anwar-logo.png" alt="Anwar Group">
+    <span class="side__name" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase">Social <strong>Listening</strong></span>
   </div>
   <nav class="side__nav">
     <?php foreach (SL_NAV as $group => $items): ?>
