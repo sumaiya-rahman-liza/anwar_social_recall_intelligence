@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 /* Competitor channels on the platforms no API covers. The unit scope
    matches channels.php: competitors come in through their markets. */
-$chSql = "SELECT c.id AS channel_id, c.platform, c.access, b.name AS brand_name,
+$chSql = "SELECT c.id AS channel_id, c.platform, c.access, b.id AS brand_id, b.name AS brand_name,
                  (SELECT followers FROM sl_channel_snapshot s
                    WHERE s.channel_id = c.id ORDER BY s.snap_date DESC LIMIT 1) AS followers,
                  (SELECT MAX(m.fetched_at) FROM sl_content ct2
@@ -87,6 +87,11 @@ if ($unit > 0) {
     $chArgs[] = $unit;
 }
 $channels = Db::rows($chSql . ' ORDER BY b.name, c.platform', $chArgs);
+
+// Conglomerates by their arm in this unit, so the dropdown says WHICH
+// Akij page is being spot-checked.
+$arms = BrandRegistry::arms($unit);
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
 /* The last hand-entered posts, as proof the habit is working. */
 $recent = Db::rows(
@@ -130,7 +135,7 @@ shell_head('Spot-check', 'spot-check.php', ['Social · Monitor']);
         <select name="channel_id" id="sp-ch" required>
           <?php foreach ($channels as $c): ?>
             <option value="<?= (int)$c['channel_id'] ?>">
-              <?= e($c['brand_name'] . ' — ' . ucwords(strtolower((string)$c['platform']))) ?>
+              <?= e($bn($c['brand_id'], $c['brand_name']) . ' — ' . ucwords(strtolower((string)$c['platform']))) ?>
             </option>
           <?php endforeach; ?>
         </select>
@@ -185,7 +190,7 @@ shell_head('Spot-check', 'spot-check.php', ['Social · Monitor']);
         <select name="channel_id" id="sp-ch2" required>
           <?php foreach ($channels as $c): ?>
             <option value="<?= (int)$c['channel_id'] ?>">
-              <?= e($c['brand_name'] . ' — ' . ucwords(strtolower((string)$c['platform']))) ?>
+              <?= e($bn($c['brand_id'], $c['brand_name']) . ' — ' . ucwords(strtolower((string)$c['platform']))) ?>
             </option>
           <?php endforeach; ?>
         </select>
@@ -205,7 +210,7 @@ shell_head('Spot-check', 'spot-check.php', ['Social · Monitor']);
         <tbody>
         <?php foreach ($channels as $c): ?>
           <tr>
-            <td><strong><?= e((string)$c['brand_name']) ?></strong>
+            <td><strong><?= e($bn($c['brand_id'], $c['brand_name'])) ?></strong>
                 <span class="muted" style="font-size:11.5px"> · <?= e(ucwords(strtolower((string)$c['platform']))) ?></span></td>
             <td class="n"><?= $c['followers'] === null ? '—' : num((int)$c['followers']) ?></td>
             <td class="muted" style="font-size:11.5px"><?= $c['last_post_entry'] === null ? 'never' : e(ago((string)$c['last_post_entry'])) ?></td>

@@ -25,6 +25,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? nu
 
 $s = $audit ? AiRecall::summary((int)$audit['id']) : null;
 $board = $audit ? AiRecall::leaderboard((int)$audit['id']) : [];
+// Conglomerates by their arm in this unit: 'Akij Ispat', not 'Akij'.
+$arms = BrandRegistry::arms($unit);
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
 shell_head('AI visibility', 'ai.php', ['AI Recall']);
 aiNav('ai.php', $audit);
@@ -78,7 +81,7 @@ aiNav('ai.php', $audit);
 <div class="grid g2">
   <?php card_open('Who the engines name', 'share of answers naming each company'); ?>
     <?= Chart::rankBars(array_map(static fn($r) => [
-        'label'  => $r['brand_name'],
+        'label'  => $bn($r['brand_id'], $r['brand_name']),
         'value'  => (float)$r['visibility'],
         'is_own' => (int)$r['is_ours'] === 1,
         'sub'    => (int)$r['answers_named'] . ' of ' . (int)$r['answers_total'] . ' answers'
@@ -177,7 +180,7 @@ if ($eng): ?>
         $own   = (int)$r['is_ours'] === 1;
         $group = !empty($r['is_group']); ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
-          <td><strong><?= e((string)$r['brand_name']) ?></strong></td>
+          <td><strong><?= e($bn($r['brand_id'], $r['brand_name'])) ?></strong></td>
           <td><?= $own ? '<span class="pill pill--pos">you</span>'
                  : ($group ? '<span class="pill pill--neu">Anwar Group</span>'
                            : '<span class="pill">Competitor</span>') ?></td>

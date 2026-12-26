@@ -88,6 +88,35 @@ final class BrandRegistry
         return Db::row("SELECT * FROM sl_brand WHERE id = ?", [$id]);
     }
 
+    /**
+     * What each brand is called IN THIS UNIT'S MARKETS, where the bare
+     * name is ambiguous: [brand_id => 'Akij Cement'].
+     *
+     * "Akij" fights A1 Polymer, Anwar Cement and Anwar Ispat at once,
+     * but through three different businesses -- and a screen that says
+     * only "Akij" leaves the reader guessing which one a number is
+     * about. Screens scoped to a unit pass the figure through this map
+     * before printing a competitor's name. Brands whose plain name is
+     * already unambiguous are simply absent.
+     */
+    public static function arms(int $sbuId): array
+    {
+        if ($sbuId <= 0) return [];
+        $out = [];
+        try {
+            foreach (Db::rows(
+                "SELECT DISTINCT bm.brand_id, bm.arm
+                   FROM sl_brand_market bm
+                   JOIN sl_market mk ON mk.id = bm.market_id
+                  WHERE mk.sbu_id = ? AND bm.arm <> ''", [$sbuId]) as $r) {
+                $out[(int)$r['brand_id']] = (string)$r['arm'];
+            }
+        } catch (Throwable) {
+            // Pre-015 schema: the bare names are all there is.
+        }
+        return $out;
+    }
+
     public static function brandBySlug(string $slug): ?array
     {
         return Db::row("SELECT * FROM sl_brand WHERE slug = ?", [$slug]);

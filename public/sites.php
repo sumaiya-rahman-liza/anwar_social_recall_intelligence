@@ -32,7 +32,10 @@ if (isset($_GET['look'])) {
         if ($site) {
             set_time_limit(120);
             try { SiteWatch::look($site); } catch (Throwable $e) { error_log('sites look: ' . $e->getMessage()); }
-            header('Location: sites.php?read=' . (int)$site['id']);
+            // Land on the DATA, not back at the top of this list: a
+            // read whose only visible outcome was the page scrolling
+            // to its own heading looked like a dead button.
+            header('Location: site-profile.php?site=' . (int)$site['id'] . '&read=1');
             exit;
         }
         $msg = 'No such site.'; $tone = 'bad';
@@ -75,8 +78,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                       REPLACE(REPLACE(REPLACE(s.url, 'https://', ''), 'http://', ''), 'www.', ''))) = ?",
             [$norm]);
 
+        // Auto-detect: whose name is on the door? Picking from fifty
+        // brands for every URL is how sites got filed under whoever
+        // happened to be first in the list. With no brand chosen, the
+        // domain and the page's own title decide; only when neither
+        // names a tracked brand does the form insist on a human.
+        $detected = '';
+        if ($brandId === 0 && !$dup && preg_match('~^https?://[^\s/]+~i', $url)) {
+            $hostCompact = strtolower((string)preg_replace('/[^a-z0-9]/i', '',
+                (string)parse_url($url, PHP_URL_HOST)));
+            $title = '';
+            $probe = Http::get($url, ['Accept: text/html'], 1);
+            if ($probe['status'] === 200
+                && preg_match('~<title[^>]*>(.*?)</title>~is', (string)$probe['body'], $tm)) {
+                $title = trim(html_entity_decode(strip_tags($tm[1])));
+            }
+            foreach (Db::rows("SELECT id, name FROM sl_brand WHERE status='ACTIVE'
+                                ORDER BY CHAR_LENGTH(name) DESC") as $b) {
+                $plain = trim((string)preg_replace('/\s*\(.*\)\s*/', '', (string)$b['name']));
+                $compact = strtolower((string)preg_replace('/[^a-z0-9]/i', '', $plain));
+                // Short names ("HG") match half the internet; they must
+                // be picked by a person.
+                if (mb_strlen($compact) < 4) continue;
+                if (str_contains($hostCompact, $compact)
+                    || ($title !== '' && mb_stripos($title, $plain) !== false)) {
+                    $brandId = (int)$b['id'];
+                    $detected = (string)$b['name'];
+                    break;
+                }
+            }
+        }
+        // A duplicate with no brand chosen is simply the existing site.
+        if ($brandId === 0 && $dup) $brandId = (int)$dup['brand_id'];
+
         if (!preg_match('~^https?://[^\s/]+~i', $url)) {
             $msg = 'That is not a website address.'; $tone = 'bad';
+        } elseif ($brandId === 0) {
+            $msg = 'Neither the address nor the page\'s title names a tracked brand — pick whose '
+                 . 'site this is from the list.'; $tone = 'bad';
         } elseif (!Db::row("SELECT id FROM sl_brand WHERE id = ? AND status='ACTIVE'", [$brandId])) {
             $msg = 'Pick a brand first — the profile is filed under it.'; $tone = 'bad';
         } elseif ($dup && (int)$dup['brand_id'] !== $brandId) {
@@ -84,6 +123,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  . e((string)$dup['brand']) . '\'s site</a>. One address, one brand — open its profile, '
                  . 'or move it from there if it is filed wrongly.';
             $tone = 'bad';
+        } elseif ($dup) {
+            // Same brand, same address (http/https/www/slash variants
+            // included): there is nothing to create. The guard that
+            // only watched for CROSS-brand duplicates let
+            // "anwarispat.com" and "anwarispat.com/" sit in the list
+            // as two sites.
+            Db::run("UPDATE sl_site SET status = 'ACTIVE' WHERE id = ?", [(int)$dup['id']]);
+            header('Location: site-profile.php?site=' . (int)$dup['id']);
+            exit;
         } else {
             Db::run("INSERT INTO sl_site (brand_id, url) VALUES (?,?)
                      ON DUPLICATE KEY UPDATE status = 'ACTIVE'", [$brandId, mb_substr($url, 0, 300)]);
@@ -234,11 +282,12 @@ if ($bars): ?>
     <input type="hidden" name="do" value="add">
     <div class="field" style="min-width:220px">
       <label for="ws-b">Brand</label>
-      <select name="brand_id" id="ws-b" required>
-        <?php /* A deliberate choice, not a default: the first brand in
-                 the list silently owning whatever URL was pasted is how
-                 a site ends up filed under the wrong name. */ ?>
-        <option value="" disabled selected>— whose site is this? —</option>
+      <select name="brand_id" id="ws-b">
+        <?php /* Auto-detect is the default: the domain or the page's
+                 own title names the brand far more reliably than a
+                 hurried pick from fifty options. The list stays for
+                 the cases the site keeps its owner quiet. */ ?>
+        <option value="0" selected>Auto-detect from the site</option>
         <?php foreach ($brands as $b): ?>
           <option value="<?= (int)$b['id'] ?>"><?= e($b['name'] . ($b['kind'] === 'OWN' ? ' (ours)' : '')) ?></option>
         <?php endforeach; ?>

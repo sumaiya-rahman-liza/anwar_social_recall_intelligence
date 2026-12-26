@@ -314,6 +314,14 @@ else
   say "site profile table already present, skipping 014"
 fi
 
+HAS_ARM=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_brand_market' AND column_name='arm'" 2>/dev/null || echo 0)
+if [ "$HAS_ARM" = "0" ]; then
+  say "applying 015_brand_arms.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/015_brand_arms.sql || say "015 partially applied"
+else
+  say "brand arm column already present, skipping 015"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's

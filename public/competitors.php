@@ -7,6 +7,11 @@ Auth::require();
 
 $scope = Auth::scope();
 $f     = Insights::filter($_GET, $scope);
+// "Akij" alone does not say WHICH Akij fights this unit; the arm map
+// does ('Akij Plastics' here, 'Akij Cement' next door). Every brand
+// name printed on this per-unit screen passes through it.
+$arms = BrandRegistry::arms((int)($f['unit'] ?? 0));
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 $prev  = Insights::previous($f);
 
 $sov     = Insights::shareOfVoice($f);
@@ -82,7 +87,7 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
     <?php
     $slices = [];
     foreach (array_slice($sov, 0, 7) as $i => $b) {
-        $slices[] = ['label' => $b['name'], 'value' => (int)$b['mentions'],
+        $slices[] = ['label' => $bn($b['id'], $b['name']), 'value' => (int)$b['mentions'],
                      'colour' => $b['kind'] === 'OWN' ? Chart::SERIES[0] : Chart::colour($i + 1)];
     }
     $rest = array_slice($sov, 7);
@@ -99,13 +104,13 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
       miniStat('Your share of positive', pct($ourPosShare));
       miniStat('Rank', $ourPosRank . ' of ' . count($sov));
       if (($posRank[0] ?? null) && $posRank[0]['kind'] !== 'OWN') {
-          miniStat('Leader', e((string)$posRank[0]['name']),
+          miniStat('Leader', e($bn($posRank[0]['id'], $posRank[0]['name'])),
               '<span class="chip chip--flat">' . pct(round(100 * (int)$posRank[0]['pos'] / $totalPos, 1)) . '</span>');
       }
       ?>
     </div>
     <?= Chart::rankBars(array_map(static fn($b) => [
-        'label' => $b['name'],
+        'label' => $bn($b['id'], $b['name']),
         'value' => round(100 * (int)$b['pos'] / $totalPos, 1),
         'is_own' => $b['kind'] === 'OWN',
         'sub' => num($b['pos']) . ' positive of ' . num($b['mentions']),
@@ -180,7 +185,7 @@ shell_head('Competitors', 'competitors.php', ['Intelligence']);
       <?php foreach ($sent as $b):
         $own = $b['kind'] === 'OWN'; ?>
         <li class="hbars__row<?= $own ? ' is-own' : '' ?> hov" tabindex="0">
-          <span class="hbars__label"><?= e((string)$b['name']) ?></span>
+          <span class="hbars__label"><?= e($bn($b['id'], $b['name'])) ?></span>
           <span class="hbars__track">
             <span class="hbars__seg" style="width:<?= $b['pos_pct'] ?>%;background:<?= Chart::POS ?>"></span>
             <span class="hbars__seg" style="width:<?= $b['neu_pct'] ?>%;background:<?= Chart::NEU ?>"></span>
@@ -286,7 +291,7 @@ if ($aiAudit) {
         $full = BrandRegistry::brand((int)$b['id']);
       ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
-          <td><a href="brand.php?id=<?= (int)$b['id'] ?>&<?= e(fq($f)) ?>"><?= e((string)$b['name']) ?></a></td>
+          <td><a href="brand.php?id=<?= (int)$b['id'] ?>&<?= e(fq($f)) ?>"><?= e($bn($b['id'], $b['name'])) ?></a></td>
           <td class="muted" style="font-size:11.5px"><?= e((string)($full['company'] ?? '')) ?: '—' ?></td>
           <td class="n"><?= num($b['mentions']) ?></td>
           <td class="n"><strong><?= pct($nowPct) ?></strong></td>

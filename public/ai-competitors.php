@@ -12,6 +12,8 @@ $s     = $audit ? AiRecall::summary((int)$audit['id']) : null;
 
 shell_head('AI competitors', 'ai-competitors.php', ['AI Recall']);
 aiNav('ai-competitors.php', $audit);
+$arms = BrandRegistry::arms(Unit::id());
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 ?>
 
 <h1>AI competitors — <?= e(Unit::name()) ?></h1>
@@ -30,7 +32,7 @@ aiNav('ai-competitors.php', $audit);
         : 'No answer named ' . e(Unit::name()) . '\'s own brands')
       . (abs((float)$s['visibility'] - (float)$s['visibility_unit']) >= 0.05
         ? ' · any Anwar brand: ' . pct($s['visibility']) : ''));
-  kpi('Most visible', $lead ? e((string)$lead['brand_name']) : '—', '',
+  kpi('Most visible', $lead ? e($bn($lead['brand_id'], $lead['brand_name'])) : '—', '',
       $lead ? pct($lead['visibility']) . ' of answers named them' : '');
   kpi('Your win rate', pct($s['win_rate']), '',
       'Of the answers naming you, how many recommended you');
@@ -41,7 +43,7 @@ aiNav('ai-competitors.php', $audit);
 <div class="grid g2">
   <?php card_open('Visibility', 'share of answers naming each company'); ?>
     <?= Chart::rankBars(array_map(static fn($r) => [
-        'label'  => $r['brand_name'],
+        'label'  => $bn($r['brand_id'], $r['brand_name']),
         'value'  => (float)$r['visibility'],
         'is_own' => (int)$r['is_ours'] === 1,
         'sub'    => (int)$r['answers_named'] . ' of ' . (int)$r['answers_total'] . ' answers',
@@ -50,7 +52,7 @@ aiNav('ai-competitors.php', $audit);
 
   <?php card_open('How each company was spoken of', 'recommended, listed, warned against'); ?>
     <?= Chart::stackedBars(array_map(static fn($r) => [
-        'label' => $r['brand_name'],
+        'label' => $bn($r['brand_id'], $r['brand_name']),
         'segments' => [
             [(int)$r['recommended'], Chart::POS,     'Recommended'],
             [(int)$r['listed'],      Chart::NEUTRAL, 'Just listed'],
@@ -87,7 +89,7 @@ aiNav('ai-competitors.php', $audit);
         // competitors.
         $group = !empty($r['is_group']); ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
-          <td><strong><?= e((string)$r['brand_name']) ?></strong>
+          <td><strong><?= e($bn($r['brand_id'], $r['brand_name'])) ?></strong>
             <?= $own ? ' <span class="pill pill--pos">you</span>'
                 : ($group ? ' <span class="pill pill--neu">Anwar Group</span>' : '') ?></td>
           <td class="n"><strong><?= pct($r['visibility']) ?></strong></td>

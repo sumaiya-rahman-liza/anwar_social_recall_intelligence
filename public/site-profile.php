@@ -46,6 +46,21 @@ if (isset($_GET['analyze'])) {
 if (isset($_GET['done'])) { $msg = 'Read and analyzed just now.'; }
 if (isset($_GET['failed'])) { $msg = e((string)$_GET['failed']); $tone = 'bad'; }
 
+// Arriving from the list's "Read now": say what the read found, on
+// the page that actually shows the data.
+if (isset($_GET['read'])) {
+    $rs = Db::row("SELECT * FROM sl_site_snapshot WHERE site_id = ?
+                    ORDER BY id DESC LIMIT 1", [$siteId]);
+    if ($rs && !(int)$rs['ok']) {
+        $msg = e('Read just now, but the site did not answer: ' . $rs['error']); $tone = 'bad';
+    } elseif ($rs && ($rs['changes'] ?? '') !== '' && $rs['changes'] !== null) {
+        $msg = e('Read just now — it changed: ' . mb_substr((string)$rs['changes'], 0, 200));
+    } elseif ($rs) {
+        $msg = 'Read just now. ' . ($rs['changes'] === null
+            ? 'First look recorded.' : 'Nothing changed since the last look.');
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? null)) {
     $do = (string)($_POST['do'] ?? '');
     if ($do === 'move') {

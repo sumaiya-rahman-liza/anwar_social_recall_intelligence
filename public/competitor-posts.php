@@ -22,6 +22,9 @@ Auth::require();
 $scope = Auth::scope();
 $f  = Insights::filter($_GET, $scope, 365);
 $unit = (int)$f['unit'];
+// Which arm of a conglomerate this unit is actually up against.
+$arms = BrandRegistry::arms($unit);
+$bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
 $unitSql = "(? = 0 OR b.sbu_id = ? OR EXISTS (
               SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
@@ -82,7 +85,7 @@ $hidden = (int)Db::one(
 
 $o = max(0, (int)($_GET['o'] ?? 0));
 $posts = Db::rows(
-    "SELECT ct.*, b.name AS brand,
+    "SELECT ct.*, b.id AS brand_id, b.name AS brand,
             COALESCE(m.views, m.video_views) AS views, m.likes, m.comments, m.shares,
             m.engagement, COALESCE(m.reach, m.est_reach) AS reach
        FROM sl_content ct
@@ -137,7 +140,7 @@ shell_head('Competitor posts', 'competitor-posts.php', ['Social · Monitor']);
         $own = $b['kind'] === 'OWN';
         $p = max(1, (int)$b['posts']); ?>
         <tr<?= $own ? ' class="is-own"' : '' ?>>
-          <td><strong><?= e((string)$b['name']) ?></strong></td>
+          <td><strong><?= e($bn($b['id'], $b['name'])) ?></strong></td>
           <td><?= $own ? '<span class="pill pill--pos">ours</span>' : '<span class="pill">rival</span>' ?></td>
           <td class="n"><strong><?= num($b['posts']) ?></strong></td>
           <td class="n"><?= $b['views'] === null ? '—' : num((int)$b['views']) ?></td>
@@ -236,7 +239,7 @@ endif; ?>
       <?php foreach ($posts as $p): ?>
         <tr>
           <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M, H:i', strtotime((string)$p['published_at']))) ?></td>
-          <td style="font-size:12px"><strong><?= e((string)$p['brand']) ?></strong></td>
+          <td style="font-size:12px"><strong><?= e($bn($p['brand_id'], $p['brand'])) ?></strong></td>
           <td style="max-width:46ch"><?= e(mb_substr((string)$p['title'], 0, 120)) ?></td>
           <td style="font-size:11.5px"><?= e(ucwords(strtolower((string)$p['platform']))) ?></td>
           <td class="n"><?= $p['views'] === null ? '—' : num((int)$p['views']) ?></td>
