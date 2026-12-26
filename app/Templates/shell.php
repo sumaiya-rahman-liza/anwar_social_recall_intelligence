@@ -224,7 +224,8 @@ const SL_NAV = [
     ''                => [['index.php', 'Overview', 'grid'], ['advisor.php', 'Advisor', 'bolt'],
                           ['weekly.php', 'Weekly report', 'doc'],
                           ['reports.php', 'Custom reports', 'doc'],
-                          ['search.php', 'Quick search', 'search']],
+                          ['search.php', 'Quick search', 'search'],
+                          ['remarks.php', 'Remarks', 'chat']],
     'Social · Monitor'=> [['posts.php', 'Content performance', 'grid2'],
                           ['our-posts.php', 'Our posts', 'grid2'],
                           ['competitor-posts.php', 'Competitor posts', 'target'],
@@ -417,6 +418,8 @@ function shell_foot(): void
     <p>Every figure carries how it was obtained. <strong>Measured</strong> comes from an account
        we hold a token for; <strong>Estimated</strong> is modelled from public engagement and is
        never a platform's own number; <strong>Demo</strong> is illustrative.</p>
+    <p style="margin-top:6px">Made by the <strong>Digital Transformation Team</strong> ·
+       <a href="remarks.php?from=<?= e(basename((string)($_SERVER['PHP_SELF'] ?? ''))) ?>">Leave a remark →</a></p>
   </footer>
 </div>
 <script>

@@ -346,6 +346,14 @@ else
   say "channel unit pin already present, skipping 018"
 fi
 
+HAS_REMARK=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_remark'" 2>/dev/null || echo 0)
+if [ "$HAS_REMARK" = "0" ]; then
+  say "applying 019_remarks.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/019_remarks.sql || say "019 partially applied"
+else
+  say "remarks table already present, skipping 019"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's

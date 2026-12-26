@@ -78,6 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
 
     <p class="muted" style="font-size:11.5px">
+      Made by the <strong>Digital Transformation Team</strong>.
       Same staff ID and password as the marketing portal — this is the same account, not a
       new one. One sign-in reaches all four business units; slide between them once you are
       in. Passwords are checked against the marketing app, are not stored here, and this
