@@ -133,8 +133,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Location: site-profile.php?site=' . (int)$dup['id']);
             exit;
         } else {
-            Db::run("INSERT INTO sl_site (brand_id, url) VALUES (?,?)
-                     ON DUPLICATE KEY UPDATE status = 'ACTIVE'", [$brandId, mb_substr($url, 0, 300)]);
+            // A conglomerate's site gets pinned to the unit whose arm
+            // its address names, so akijcement.com never strays into
+            // the Ispat list again.
+            $siteSbu = null;
+            $hostC = strtolower((string)preg_replace('/[^a-z0-9]/i', '',
+                (string)parse_url($url, PHP_URL_HOST)));
+            foreach (Db::rows(
+                "SELECT DISTINCT mk.sbu_id, bm.arm FROM sl_brand_market bm
+                   JOIN sl_market mk ON mk.id = bm.market_id
+                  WHERE bm.brand_id = ? AND bm.arm <> ''", [$brandId]) as $a) {
+                $armC = strtolower((string)preg_replace('/[^a-z0-9]/i', '', (string)$a['arm']));
+                if ($armC !== '' && str_contains($hostC, $armC)) { $siteSbu = (int)$a['sbu_id']; break; }
+            }
+            Db::run("INSERT INTO sl_site (brand_id, url, sbu_id) VALUES (?,?,?)
+                     ON DUPLICATE KEY UPDATE status = 'ACTIVE'",
+                [$brandId, mb_substr($url, 0, 300), $siteSbu]);
             $newId = (int)Db::one("SELECT id FROM sl_site WHERE brand_id = ? AND url = ?",
                 [$brandId, mb_substr($url, 0, 300)], 0);
             // Paste a link, get the A-to-Z: read and profile it right
@@ -157,8 +171,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $unitSql = "(? = 0 OR b.sbu_id = ? OR EXISTS (
               SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
                WHERE bm.brand_id = b.id AND mk.sbu_id = ?))";
+// A site pinned to a unit (s.sbu_id) appears only there: Akij's
+// cement site has no business in the Ispat list just because the
+// Akij brand fights in both. The display name prefers the arm of
+// the unit the SITE belongs to, falling back to the viewing unit's.
 $sites = Db::rows(
-    "SELECT s.id, s.url, s.note, b.name AS brand, b.kind,
+    "SELECT s.id, s.url, s.note, s.sbu_id AS site_sbu, b.name AS brand, b.kind,
+            (SELECT bm.arm FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+              WHERE bm.brand_id = b.id AND mk.sbu_id = COALESCE(s.sbu_id, ?) AND bm.arm <> ''
+              LIMIT 1) AS arm,
             sn.fetched_at, sn.ok, sn.http_status, sn.title, sn.text_chars, sn.has_jsonld, sn.error,
             p.score_structure, p.score_resource, p.score_coverage, p.stack, p.analyzed_at
        FROM sl_site s
@@ -167,18 +188,23 @@ $sites = Db::rows(
             (SELECT MAX(id) FROM sl_site_snapshot WHERE site_id = s.id)
        LEFT JOIN sl_site_profile p ON p.site_id = s.id
       WHERE s.status = 'ACTIVE' AND b.status = 'ACTIVE' AND $unitSql
+        AND (? = 0 OR s.sbu_id IS NULL OR s.sbu_id = ?)
       ORDER BY b.kind = 'OWN' DESC, sn.text_chars DESC",
-    [$unit, $unit, $unit]);
+    [$unit, $unit, $unit, $unit, $unit, $unit]);
 
 /* The change feed: everything that moved, newest first. */
 $changes = Db::rows(
-    "SELECT sn.fetched_at, sn.changes, s.url, b.name AS brand, b.kind
+    "SELECT sn.fetched_at, sn.changes, s.url, b.name AS brand, b.kind,
+            (SELECT bm.arm FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+              WHERE bm.brand_id = b.id AND mk.sbu_id = COALESCE(s.sbu_id, ?) AND bm.arm <> ''
+              LIMIT 1) AS arm
        FROM sl_site_snapshot sn
        JOIN sl_site s  ON s.id = sn.site_id
        JOIN sl_brand b ON b.id = s.brand_id
       WHERE sn.changes IS NOT NULL AND sn.changes <> '' AND b.status = 'ACTIVE' AND $unitSql
+        AND (? = 0 OR s.sbu_id IS NULL OR s.sbu_id = ?)
       ORDER BY sn.fetched_at DESC LIMIT 25",
-    [$unit, $unit, $unit]);
+    [$unit, $unit, $unit, $unit, $unit, $unit]);
 
 $brands = Db::rows("SELECT id, name, kind FROM sl_brand WHERE status='ACTIVE' ORDER BY kind='OWN' DESC, name");
 
@@ -197,7 +223,7 @@ shell_head('Website watch', 'sites.php', ['Social · Intelligence']);
 
 <?php
 $bars = array_map(static fn($s) => [
-    'label'  => $s['brand'],
+    'label'  => $s['arm'] ?: $s['brand'],
     'value'  => (float)(int)($s['text_chars'] ?? 0),
     'is_own' => $s['kind'] === 'OWN',
     'sub'    => ($s['has_jsonld'] ? 'has structured data' : 'no structured data')
@@ -223,7 +249,7 @@ if ($bars): ?>
       <?php foreach ($changes as $c): ?>
         <tr>
           <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(ago((string)$c['fetched_at'])) ?></td>
-          <td><strong><?= e((string)$c['brand']) ?></strong>
+          <td><strong><?= e((string)($c['arm'] ?: $c['brand'])) ?></strong>
               <?= $c['kind'] === 'OWN' ? ' <span class="pill pill--pos">ours</span>' : '' ?></td>
           <td style="font-size:12.5px;max-width:70ch"><?= nl2br(e((string)$c['changes'])) ?></td>
         </tr>
@@ -247,7 +273,7 @@ if ($bars): ?>
       <tbody>
       <?php foreach ($sites as $s): ?>
         <tr<?= $s['kind'] === 'OWN' ? ' class="is-own"' : '' ?>>
-          <td><strong><?= e((string)$s['brand']) ?></strong></td>
+          <td><strong><?= e((string)($s['arm'] ?: $s['brand'])) ?></strong></td>
           <td><a href="<?= e((string)$s['url']) ?>" target="_blank" rel="noopener" style="font-size:12px">
               <?= e((string)preg_replace('~^https?://(www\.)?~', '', (string)$s['url'])) ?> ↗</a></td>
           <td class="n"><?php

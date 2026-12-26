@@ -64,12 +64,16 @@ if (isset($_GET['read'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && Auth::checkToken($_POST['_t'] ?? null)) {
     $do = (string)($_POST['do'] ?? '');
     if ($do === 'move') {
-        // Filed under the wrong brand: move it, history and all, and
-        // refuse only when the target brand already tracks this URL.
+        // Filed under the wrong brand or unit: move it, history and
+        // all; refuse only when the target brand already tracks this
+        // URL. sbu_id is the "shows in" pin -- a conglomerate's cement
+        // site has no business in the Ispat list.
         $toBrand = (int)($_POST['brand_id'] ?? 0);
+        $toSbu   = (int)($_POST['sbu_id'] ?? 0);
         if (Db::row("SELECT id FROM sl_brand WHERE id = ? AND status='ACTIVE'", [$toBrand])) {
             try {
-                Db::run("UPDATE sl_site SET brand_id = ? WHERE id = ?", [$toBrand, $siteId]);
+                Db::run("UPDATE sl_site SET brand_id = ?, sbu_id = ? WHERE id = ?",
+                    [$toBrand, $toSbu > 0 ? $toSbu : null, $siteId]);
                 header('Location: site-profile.php?site=' . $siteId);
                 exit;
             } catch (Throwable $e) {
@@ -320,6 +324,16 @@ shell_head('Website profile', 'sites.php', ['Social · Intelligence']);
                                     ORDER BY kind='OWN' DESC, name") as $b): ?>
             <option value="<?= (int)$b['id'] ?>" <?= (int)$b['id'] === (int)$site['brand_id'] ? 'selected' : '' ?>>
               <?= e($b['name'] . ($b['kind'] === 'OWN' ? ' (ours)' : '')) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="field" style="min-width:200px">
+        <label for="mv-u">Shows in</label>
+        <select name="sbu_id" id="mv-u">
+          <option value="0" <?= ($site['sbu_id'] ?? null) === null ? 'selected' : '' ?>>Every unit the brand fights in</option>
+          <?php foreach (Db::rows("SELECT id, name FROM aop_mkt.sbu ORDER BY id") as $u): ?>
+            <option value="<?= (int)$u['id'] ?>" <?= (int)($site['sbu_id'] ?? 0) === (int)$u['id'] ? 'selected' : '' ?>>
+              <?= e((string)$u['name']) ?> only</option>
           <?php endforeach; ?>
         </select>
       </div>

@@ -330,6 +330,14 @@ else
   say "brand arm column already present, skipping 015"
 fi
 
+HAS_SITESBU=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_site' AND column_name='sbu_id'" 2>/dev/null || echo 0)
+if [ "$HAS_SITESBU" = "0" ]; then
+  say "applying 017_site_unit.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/017_site_unit.sql || say "017 partially applied"
+else
+  say "site unit pin already present, skipping 017"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
