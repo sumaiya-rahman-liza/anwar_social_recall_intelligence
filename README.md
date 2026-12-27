@@ -4,6 +4,10 @@ A competitive social-intelligence portal for Anwar Group — our own reach and
 engagement against the 41 competitor brands in the group's brand register, across
 Facebook, YouTube, Instagram and TikTok.
 
+**The full system documentation** — every module, data source, model, stack
+choice, fulfilled requirement, strength and known weakness — lives at
+[`docs/SYSTEM-DOCUMENTATION.md`](docs/SYSTEM-DOCUMENTATION.md).
+
 It is a separate application from the marketing portal at `mkt.a1polymer.net`, with its
 own database. It reads that one (never writes to it) for two things: the staff logins,
 so nobody gets a second password, and the five Anwar Facebook Pages' real reach, which
