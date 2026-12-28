@@ -299,7 +299,9 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
         <?php if ($fu): ?><span class="pill pill--neg">follow-up</span><?php endif; ?>
         <?php if ($r['task_id'] !== null): ?><?= riskPill((string)$r['risk']) ?><?php endif; ?>
         <span class="muted" style="font-size:11px;flex:none"><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?>
-          · <?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></span>
+          · <?= !empty($r['posted_at'])
+                ? 'replied ' . e(date('M j, g:i A', strtotime((string)$r['posted_at'])))
+                : e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></span>
       </summary>
 
       <div style="margin:10px 0 0;padding-left:18px">
