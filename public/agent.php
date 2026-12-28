@@ -259,9 +259,24 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
 
       <div style="margin:10px 0 0;padding-left:18px">
         <p class="post__body" style="margin:0"><?= e((string)$r['body']) ?></p>
-        <?php if (!empty($r['url'])): ?>
-          <p style="margin:5px 0 0;font-size:11.5px"><a href="<?= e((string)$r['url']) ?>" target="_blank"
-             rel="noopener">Open this comment on Facebook ↗</a></p>
+        <?php
+        // Facebook collapses reply threads: a link to the bare comment
+        // shows it UNANSWERED even when our reply is live underneath.
+        // When we hold the reply's id, link to the thread expanded --
+        // comment and reply both on screen, no doubt possible.
+        $fbLink = (string)($r['url'] ?? '');
+        $hasReply = (string)($r['posted_reply_id'] ?? '') !== '';
+        if ($fbLink !== '' && $hasReply && str_contains($fbLink, 'comment_id=')
+            && !str_contains($fbLink, 'reply_comment_id=')) {
+            $tail = (string)$r['posted_reply_id'];
+            if (($p = strrpos($tail, '_')) !== false) $tail = substr($tail, $p + 1);
+            $fbLink .= (str_contains($fbLink, '?') ? '&' : '?') . 'reply_comment_id=' . rawurlencode($tail);
+        }
+        ?>
+        <?php if ($fbLink !== ''): ?>
+          <p style="margin:5px 0 0;font-size:11.5px"><a href="<?= e($fbLink) ?>" target="_blank"
+             rel="noopener"><?= $hasReply ? 'Open the comment and our reply on Facebook ↗'
+                                          : 'Open this comment on Facebook ↗' ?></a></p>
         <?php endif; ?>
 
         <p class="muted" style="font-size:11.5px;margin:9px 0 0">
