@@ -245,6 +245,16 @@ final class ReplyAgent
                 continue;
             }
 
+            // While we hold the token: swap the stored link for
+            // Graph's own, so "open on Facebook" lands on the comment
+            // instead of a reconstruction Facebook may refuse.
+            $live = self::permalinkFor($ids, $token);
+            if ($live !== null && $live !== (string)$row['url']) {
+                Db::run("UPDATE sl_mention SET url = ? WHERE id = ?",
+                    [mb_substr($live, 0, 600), (int)$row['mention_id']]);
+                $row['url'] = $live;
+            }
+
             // Never answer twice. Another install of this portal, an
             // earlier run, or a colleague replying by hand all look the
             // same on Facebook -- and Facebook is the record that
@@ -450,6 +460,65 @@ final class ReplyAgent
             return null;
         }
         return '';
+    }
+
+    /**
+     * The comment's REAL permalink, from Graph. The bridge stores the
+     * marketing app's reconstruction, whose numeric prefix is often
+     * not the Page id at all -- Facebook then refuses to open it on
+     * the comment. Graph's permalink_url is the one that always lands.
+     */
+    public static function permalinkFor(array $ids, string $token): ?string
+    {
+        foreach ($ids as $id) {
+            $j = self::graphGet(rawurlencode($id) . '?fields=permalink_url', $token);
+            $p = (string)($j['permalink_url'] ?? '');
+            if ($p !== '') return $p;
+        }
+        return null;
+    }
+
+    /**
+     * Rewrite stored mention links with Graph's own, for every comment
+     * on an owned Page in the window. One GET per comment; links that
+     * Graph cannot resolve (deleted comments) keep what they have.
+     *
+     * @return array{fixed:int, checked:int, errors:int}
+     */
+    public static function fixLinks(int $days = 30, int $limit = 300): array
+    {
+        $out = ['fixed' => 0, 'checked' => 0, 'errors' => 0];
+        $rows = Db::rows(
+            "SELECT m.id, m.ext_id, m.url,
+                    ch.external_id AS page_id, ch.handle AS page_name
+               FROM sl_mention m
+               JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                                 AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+              WHERE m.platform = 'FACEBOOK' AND m.is_demo = 0 AND m.is_seeded = 0
+                AND m.said_at >= (NOW() - INTERVAL ? DAY)
+                AND (m.source_kind = 'MKT_BRIDGE'
+                     OR EXISTS (SELECT 1 FROM sl_content ct
+                                  JOIN sl_channel oc ON oc.id = ct.channel_id
+                                                    AND oc.platform = 'FACEBOOK' AND oc.access = 'OWNED'
+                                 WHERE ct.id = m.on_content))
+              ORDER BY m.said_at DESC
+              LIMIT " . max(1, $limit), [$days]);
+
+        foreach ($rows as $m) {
+            $ids = self::commentCandidates($m);
+            if (!$ids) continue;
+            $token = self::pageToken(self::pageIdFor($m), (string)$m['page_id'], (string)$m['page_name']);
+            if ($token === null) continue;
+            $out['checked']++;
+            $live = self::permalinkFor($ids, $token);
+            if ($live === null) { $out['errors']++; continue; }
+            if ($live !== (string)$m['url']) {
+                Db::run("UPDATE sl_mention SET url = ? WHERE id = ?",
+                    [mb_substr($live, 0, 600), (int)$m['id']]);
+                $out['fixed']++;
+            }
+        }
+        return $out;
     }
 
     private static function graphGet(string $path, string $token): array

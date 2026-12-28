@@ -234,11 +234,16 @@ shell_head('Comment agent', 'agent.php', ['Action']);
       <?php foreach ($rows as $r): ?>
         <tr>
           <td style="max-width:260px">
-            <strong><?= e((string)($r['author'] ?: 'No name')) ?></strong>
-            <div class="muted" style="font-size:12px"><?= e(mb_substr((string)$r['body'], 0, 90)) ?></div>
             <?php if (!empty($r['url'])): ?>
               <a href="<?= e((string)$r['url']) ?>" target="_blank" rel="noopener"
-                 style="font-size:11px">open on Facebook ↗</a>
+                 style="color:inherit;text-decoration:none;display:block" title="Open this comment on Facebook">
+                <strong><?= e((string)($r['author'] ?: 'No name')) ?></strong>
+                <div class="muted" style="font-size:12px"><?= e(mb_substr((string)$r['body'], 0, 90)) ?></div>
+                <span style="font-size:11px;color:var(--accent, #0b4ea2)">open on Facebook ↗</span>
+              </a>
+            <?php else: ?>
+              <strong><?= e((string)($r['author'] ?: 'No name')) ?></strong>
+              <div class="muted" style="font-size:12px"><?= e(mb_substr((string)$r['body'], 0, 90)) ?></div>
             <?php endif; ?>
           </td>
           <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>

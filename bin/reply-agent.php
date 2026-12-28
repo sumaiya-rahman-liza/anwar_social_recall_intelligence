@@ -59,6 +59,15 @@ if (isset($opt['set-token'])) {
     exit(0);
 }
 
+// ---------- repair stored comment links ----------
+if (isset($opt['fix-links'])) {
+    $d = max(1, (int)($opt['fix-links'] === true ? 30 : $opt['fix-links']));
+    $r = ReplyAgent::fixLinks($d);
+    $say(sprintf('%d link(s) checked against Graph, %d rewritten, %d unreachable (deleted comments keep their old link).',
+        $r['checked'], $r['fixed'], $r['errors']));
+    exit(0);
+}
+
 // ---------- status ----------
 if (isset($opt['status'])) {
     $say('Autopost: ' . (ReplyAgent::enabled()
