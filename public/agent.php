@@ -136,7 +136,7 @@ if ($fQ !== '') { $where[] = "(m.body LIKE ? OR m.author LIKE ?)"; $args[] = "%$
 
 $rows = Db::rows(
     "SELECT m.id AS mention_id, m.author, m.body, m.said_at, m.url, m.sentiment,
-            m.tag, m.handled, m.brand_id, b.name AS brand_name,
+            m.tag, m.handled, m.brand_id, m.thread_json, m.thread_at, b.name AS brand_name,
             t.id AS task_id, t.category, t.risk, t.mode, t.status, t.draft, t.draft_lang,
             t.engine_code, t.posted_reply_id, t.posted_at, t.post_error, t.assigned_to
        FROM sl_mention m
@@ -165,8 +165,33 @@ $lightOf = static function (array $r): string {
     return 'GREY';                            // spam, small talk
 };
 
+/* The thread, decoded; and the follow-up that reopens a card: the
+   latest visible reply that is NOT ours, arriving AFTER our reply.
+   A customer who answers back is a new conversation turn -- a green
+   card must not stay green over them. */
+$threadOf = static function (array $r): array {
+    $j = $r['thread_json'] ?? null;
+    if (!is_string($j) || $j === '') return [];
+    $t = json_decode($j, true);
+    return is_array($t) ? $t : [];
+};
+$followUpOf = static function (array $r) use ($threadOf): ?array {
+    if (empty($r['posted_at'])) return null;
+    $last = null;
+    foreach ($threadOf($r) as $c) {
+        if (!empty($c['page']) || !empty($c['hidden'])) continue;
+        if (strtotime((string)$c['at']) > strtotime((string)$r['posted_at'])) $last = $c;
+    }
+    return $last;
+};
+
 $groups = ['RED' => [], 'AMBER' => [], 'GREEN' => [], 'GREY' => []];
-foreach ($rows as $r) $groups[$lightOf($r)][] = $r;
+foreach ($rows as $r) {
+    $light = $lightOf($r);
+    $r['_followup'] = $followUpOf($r);
+    if ($r['_followup'] && $light === 'GREEN' && $r['task_id'] !== null) $light = 'RED';
+    $groups[$light][] = $r;
+}
 
 // RED and AMBER: the oldest unanswered person has waited longest -- first.
 $byRiskThenAge = static fn($a, $b) =>
@@ -239,9 +264,11 @@ $repliedBy = static function (array $r): string {
 };
 
 /* One comment card. Everything about the comment lives inside it. */
-$card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn, $intentHow, $repliedBy, $openTask): void {
+$card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn, $intentHow, $repliedBy, $openTask, $threadOf): void {
     $intent = (string)($r['category'] ?: $r['tag'] ?: 'OTHER');
     $isOpen = $r['task_id'] !== null && (int)$r['task_id'] === $openTask;
+    $thread = $threadOf($r);
+    $fu = $r['_followup'] ?? null;
     ?>
     <details class="post" <?= $isOpen ? 'open' : '' ?> id="task-<?= (int)($r['task_id'] ?? 0) ?>"
              style="margin:0 0 8px;border-left:3px solid <?= $COLOR[$light] ?>;padding:10px 12px">
@@ -252,6 +279,7 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
           <span class="muted" style="font-size:12px"> — <?= e(mb_substr((string)$r['body'], 0, 72)) ?></span>
         </span>
         <span class="pill"><?= e($intent) ?></span>
+        <?php if ($fu): ?><span class="pill pill--neg">follow-up</span><?php endif; ?>
         <?php if ($r['task_id'] !== null): ?><?= riskPill((string)$r['risk']) ?><?php endif; ?>
         <span class="muted" style="font-size:11px;flex:none"><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?>
           · <?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></span>
@@ -282,6 +310,29 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
         <p class="muted" style="font-size:11.5px;margin:9px 0 0">
           <strong><?= e($intent) ?>:</strong> <?= e($intentHow[$intent] ?? $intentHow['OTHER']) ?>
         </p>
+
+        <?php if ($thread): ?>
+          <div style="margin:9px 0 0;padding:8px 10px;border:1px solid var(--line, #eee);border-radius:6px">
+            <div class="muted" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">
+              The conversation so far<?= $r['thread_at'] ? ' · as of ' . e(date('g:i A', strtotime((string)$r['thread_at']))) : '' ?>
+            </div>
+            <?php foreach ($thread as $c): ?>
+              <div style="padding:4px 0;border-top:1px solid var(--line, #f3f3f3)">
+                <span style="font-size:11.5px;font-weight:600"><?= e((string)($c['by'] ?: 'Someone')) ?></span>
+                <?php if (!empty($c['page'])): ?><span class="pill pill--pos" style="font-size:9.5px">the Page</span><?php endif; ?>
+                <?php if (!empty($c['hidden'])): ?><span class="pill pill--neg" style="font-size:9.5px"
+                  title="Facebook hides this reply from the public">hidden by Facebook</span><?php endif; ?>
+                <span class="muted" style="font-size:10.5px"> · <?= e(date('M j, g:i A', strtotime((string)$c['at']))) ?></span>
+                <div style="font-size:12px;margin-top:1px"><?= e((string)$c['msg']) ?></div>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+
+        <?php if ($fu): ?>
+          <?php notice('<strong>The commenter came back after our reply:</strong> “'
+            . e(mb_substr((string)$fu['msg'], 0, 160)) . '” — this thread is open again; answer below.', 'warn'); ?>
+        <?php endif; ?>
 
         <?php if ($light === 'GREEN'): ?>
           <div style="margin:9px 0 0;padding:8px 10px;background:rgba(22,163,74,.07);border-radius:6px">

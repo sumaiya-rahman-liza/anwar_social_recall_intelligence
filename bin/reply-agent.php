@@ -130,6 +130,7 @@ if (ReplyAgent::enabled()) {
     $say(sprintf('%d draft(s) written into the Reply queue. Autopost is OFF; nothing was posted.',
         $r['drafted']));
 }
+$say(sprintf('%d conversation thread(s) refreshed from Facebook.', $r['threads']));
 foreach ($r['errors'] as $e) $say('  ! ' . $e);
 
 flock($lock, LOCK_UN);

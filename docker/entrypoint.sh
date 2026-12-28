@@ -362,6 +362,14 @@ else
   say "reply agent columns already present, skipping 020"
 fi
 
+HAS_THREAD=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_mention' AND column_name='thread_json'" 2>/dev/null || echo 0)
+if [ "$HAS_THREAD" = "0" ]; then
+  say "applying 021_comment_threads.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/021_comment_threads.sql || say "021 partially applied"
+else
+  say "comment thread columns already present, skipping 021"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's

@@ -203,7 +203,7 @@ final class ReplyAgent
     {
         $post ??= self::enabled();
         $out = ['triaged' => 0, 'auto' => 0, 'holding' => 0, 'drafted' => 0,
-                'already' => 0, 'errors' => [], 'human' => []];
+                'already' => 0, 'threads' => 0, 'errors' => [], 'human' => []];
 
         if (!self::ready()) {
             $out['errors'][] = 'sl_reply_task has no agent columns. Apply database/020_reply_agent.sql first.';
@@ -324,6 +324,10 @@ final class ReplyAgent
                     : ((string)$row['category'] . ' goes to a person, by rule')];
             }
         }
+
+        // The conversations keep moving after we answer -- keep the
+        // stored threads moving with them, whether or not we posted.
+        $out['threads'] = self::refreshThreads($maxAgeDays);
 
         if ($out['human']) self::notify($out['human']);
         return $out;
@@ -519,6 +523,69 @@ final class ReplyAgent
             }
         }
         return $out;
+    }
+
+    /**
+     * Fetch and store the reply thread under one comment. Facebook
+     * folds threads away in its own UI, so the portal keeps a copy:
+     * who answered, when, whether it was the Page, whether Facebook
+     * hides it. Returns the thread, or null when Graph cannot read
+     * the comment (deleted, no access).
+     */
+    public static function refreshThread(array $row, string $token): ?array
+    {
+        $ids = self::commentCandidates($row);
+        if (!$ids) return null;
+        $self = self::selfId($token);
+
+        foreach ($ids as $id) {
+            $j = self::graphGet(rawurlencode($id)
+                . '/comments?fields=id,message,created_time,from,is_hidden&limit=50', $token);
+            if (isset($j['error']) || !isset($j['data'])) continue;
+            $out = [];
+            foreach ((array)$j['data'] as $c) {
+                $out[] = [
+                    'id'     => (string)($c['id'] ?? ''),
+                    'msg'    => (string)($c['message'] ?? ''),
+                    'at'     => (string)($c['created_time'] ?? ''),
+                    'by'     => (string)($c['from']['name'] ?? ''),
+                    'page'   => $self !== '' && (string)($c['from']['id'] ?? '') === $self,
+                    'hidden' => !empty($c['is_hidden']),
+                ];
+            }
+            Db::run("UPDATE sl_mention SET thread_json = ?, thread_at = NOW() WHERE id = ?",
+                [json_encode($out, JSON_UNESCAPED_UNICODE), (int)$row['mention_id']]);
+            return $out;
+        }
+        return null;
+    }
+
+    /**
+     * Keep threads fresh for every comment the agent has a task for,
+     * stalest first. Read-only against Graph, so it runs whether or
+     * not autopost is on.
+     */
+    public static function refreshThreads(int $days = 7, int $limit = 80): int
+    {
+        $rows = Db::rows(
+            "SELECT m.id AS mention_id, m.ext_id, m.url,
+                    ch.external_id AS page_id, ch.handle AS page_name
+               FROM sl_reply_task t
+               JOIN sl_mention m  ON m.id = t.mention_id
+               JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                                 AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+              WHERE t.is_demo = 0
+                AND t.created_at >= (NOW() - INTERVAL ? DAY)
+              ORDER BY (m.thread_at IS NULL) DESC, m.thread_at
+              LIMIT " . max(1, $limit), [$days]);
+
+        $n = 0;
+        foreach ($rows as $r) {
+            $token = self::pageToken(self::pageIdFor($r), (string)$r['page_id'], (string)$r['page_name']);
+            if ($token === null) continue;
+            if (self::refreshThread($r, $token) !== null) $n++;
+        }
+        return $n;
     }
 
     private static function graphGet(string $path, string $token): array
