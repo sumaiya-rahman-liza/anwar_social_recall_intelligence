@@ -22,7 +22,6 @@ $bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
 /* ---------- filters, all GET so a view is a shareable URL ---------- */
 $fCat   = in_array($_GET['cat']   ?? '', ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD', 'SPAM', 'OTHER'], true) ? $_GET['cat'] : '';
-$fState = in_array($_GET['state'] ?? '', ['OPEN', 'REPLIED', 'FAILED', 'HANDLED', 'NONE'], true) ? $_GET['state'] : '';
 $fBrand = (int)($_GET['brand'] ?? 0);
 $fDays  = max(1, min(365, (int)($_GET['days'] ?? 30)));
 $fQ     = trim((string)($_GET['q'] ?? ''));
@@ -44,11 +43,6 @@ $args = [$fDays];
 if ($unit)   { $where[] = "(COALESCE(t.sbu_id, m.sbu_id) IS NULL OR COALESCE(t.sbu_id, m.sbu_id) = ?)"; $args[] = $unit; }
 if ($fCat)   { $where[] = "COALESCE(t.category, m.tag) = ?"; $args[] = $fCat; }
 if ($fBrand) { $where[] = "m.brand_id = ?";                  $args[] = $fBrand; }
-if ($fState === 'OPEN')    $where[] = "t.id IS NOT NULL AND t.status <> 'DONE' AND t.post_error = ''";
-if ($fState === 'REPLIED') $where[] = "t.posted_reply_id <> ''";
-if ($fState === 'FAILED')  $where[] = "t.post_error <> ''";
-if ($fState === 'HANDLED') $where[] = "(m.handled = 1 OR t.status = 'DONE')";
-if ($fState === 'NONE')    $where[] = "t.id IS NULL AND m.handled = 0";
 if ($fQ !== '') { $where[] = "(m.body LIKE ? OR m.author LIKE ?)"; $args[] = "%$fQ%"; $args[] = "%$fQ%"; }
 
 $w = implode(' AND ', $where);
@@ -115,22 +109,42 @@ $ownBrands = Db::rows(
        JOIN sl_channel c ON c.brand_id = b.id AND c.platform='FACEBOOK' AND c.access='OWNED'
       ORDER BY b.name");
 
-/* What became of one comment, as a pill. */
-$outcome = static function (array $r): string {
-    if ($r['task_id'] !== null) {
-        if ((string)$r['post_error'] !== '' && (string)$r['posted_reply_id'] === '') {
-            return '<span class="pill pill--neg">failed</span>';
-        }
-        if ((string)$r['mode'] === 'AUTO')    return '<span class="pill pill--pos">auto replied</span>';
-        if ((string)$r['status'] === 'DONE' && (string)$r['posted_reply_id'] !== '') {
-            return '<span class="pill pill--pos">replied by person</span>';
-        }
-        if ((string)$r['mode'] === 'HOLDING') return '<span class="pill pill--neu">holding sent</span>';
-        if ((string)$r['status'] === 'DONE')  return '<span class="pill">handled</span>';
-        return '<span class="pill">awaiting person</span>';
+/* Three ledgers, not one. What needs a person is work; what was
+   replied is record; the rest is context. Mixing them made replied
+   comments read as "still my handling", which they are not. */
+$needsTouch = []; $replied = []; $rest = [];
+foreach ($rows as $r) {
+    if ($r['task_id'] !== null && (string)$r['status'] !== 'DONE') {
+        $needsTouch[] = $r;
+    } elseif ((string)($r['posted_reply_id'] ?? '') !== '') {
+        $replied[] = $r;
+    } else {
+        $rest[] = $r;
     }
-    if ((int)$r['handled'] === 1) return '<span class="pill">handled</span>';
-    return '<span class="pill pill--low">no action</span>';
+}
+
+/* One comment cell, same everywhere: the whole block opens Facebook. */
+$commentCell = static function (array $r): string {
+    $inner = '<strong>' . e((string)($r['author'] ?: 'No name')) . '</strong>'
+           . '<div class="muted" style="font-size:12px">' . e(mb_substr((string)$r['body'], 0, 90)) . '</div>';
+    if (empty($r['url'])) return $inner;
+    return '<a href="' . e((string)$r['url']) . '" target="_blank" rel="noopener" '
+         . 'style="color:inherit;text-decoration:none;display:block" title="Open this comment on Facebook">'
+         . $inner . '<span style="font-size:11px;color:var(--accent, #0b4ea2)">open on Facebook ↗</span></a>';
+};
+
+/* Who answered: the agent by name of engine, or the person by name. */
+$repliedBy = static function (array $r): string {
+    if ((string)$r['assigned_to'] === 'reply-agent') {
+        $e = (string)($r['engine_code'] ?? '');
+        return '<span class="pill pill--pos">the agent</span>'
+             . ($e !== '' && $e !== 'none'
+                ? ' <span class="muted" style="font-size:10.5px">' . e($e) . '</span>' : '');
+    }
+    if ((string)$r['assigned_to'] === 'already-answered') {
+        return '<span class="pill">the Page</span> <span class="muted" style="font-size:10.5px">before the agent existed</span>';
+    }
+    return '<span class="pill pill--pos">' . e((string)($r['assigned_to'] ?: 'a person')) . '</span>';
 };
 
 shell_head('Comment agent', 'agent.php', ['Action']);
@@ -204,14 +218,6 @@ shell_head('Comment agent', 'agent.php', ['Action']);
           <option value="<?= $v ?>"<?= $fCat === $v ? ' selected' : '' ?>><?= $t ?></option>
         <?php endforeach; ?>
       </select>
-      <select name="state" style="width:auto" data-autosubmit>
-        <option value="">Any outcome</option>
-        <option value="REPLIED"<?= $fState === 'REPLIED' ? ' selected' : '' ?>>Replied</option>
-        <option value="OPEN"<?= $fState === 'OPEN' ? ' selected' : '' ?>>Waiting on a person</option>
-        <option value="HANDLED"<?= $fState === 'HANDLED' ? ' selected' : '' ?>>Handled</option>
-        <option value="FAILED"<?= $fState === 'FAILED' ? ' selected' : '' ?>>Failed</option>
-        <option value="NONE"<?= $fState === 'NONE' ? ' selected' : '' ?>>No action</option>
-      </select>
       <select name="days" style="width:auto" data-autosubmit>
         <?php foreach ([7, 30, 90] as $d): ?>
           <option value="<?= $d ?>"<?= $fDays === $d ? ' selected' : '' ?>>Last <?= $d ?> days</option>
@@ -226,67 +232,106 @@ shell_head('Comment agent', 'agent.php', ['Action']);
       <?php notice('<strong>Nothing matches.</strong> Widen the window or clear a filter. If the whole '
         . 'screen is empty, the hourly run has not brought comments in yet.', 'info'); ?>
     <?php else: ?>
+
+    <!-- 1 · what is actually yours to do -->
+    <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);margin:14px 0 8px">
+      Needs people touch · <?= count($needsTouch) ?></h3>
+    <?php if (!$needsTouch): ?>
+      <p class="muted" style="font-size:12px;margin:0 0 14px">Nothing is waiting on a person. The agent is keeping up.</p>
+    <?php else: ?>
     <table class="tbl">
       <thead><tr>
-        <th>Comment</th><th>Page</th><th>Type</th><th>The reply</th><th style="width:90px">When</th>
+        <th>Comment</th><th>Page</th><th>Type</th><th>Where it stands</th><th style="width:90px">When</th>
       </tr></thead>
       <tbody>
-      <?php foreach ($rows as $r): ?>
+      <?php foreach ($needsTouch as $r): ?>
         <tr>
-          <td style="max-width:260px">
-            <?php if (!empty($r['url'])): ?>
-              <a href="<?= e((string)$r['url']) ?>" target="_blank" rel="noopener"
-                 style="color:inherit;text-decoration:none;display:block" title="Open this comment on Facebook">
-                <strong><?= e((string)($r['author'] ?: 'No name')) ?></strong>
-                <div class="muted" style="font-size:12px"><?= e(mb_substr((string)$r['body'], 0, 90)) ?></div>
-                <span style="font-size:11px;color:var(--accent, #0b4ea2)">open on Facebook ↗</span>
-              </a>
-            <?php else: ?>
-              <strong><?= e((string)($r['author'] ?: 'No name')) ?></strong>
-              <div class="muted" style="font-size:12px"><?= e(mb_substr((string)$r['body'], 0, 90)) ?></div>
-            <?php endif; ?>
-          </td>
+          <td style="max-width:260px"><?= $commentCell($r) ?></td>
           <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
           <td>
             <span class="pill"><?= e((string)($r['category'] ?: $r['tag'] ?: '—')) ?></span>
-            <?php if ($r['task_id'] !== null): ?><?= riskPill((string)$r['risk']) ?><?php endif; ?>
+            <?= riskPill((string)$r['risk']) ?>
           </td>
           <td style="max-width:280px">
-            <?= $outcome($r) ?>
-            <?php if ($r['task_id'] === null): ?>
-              <div class="muted" style="font-size:11.5px">
-                <?= (int)$r['handled'] === 1
-                    ? 'dealt with by the team in the marketing app'
-                    : 'the agent leaves spam and small talk alone' ?>
-              </div>
-            <?php elseif ((string)$r['post_error'] !== '' && (string)$r['posted_reply_id'] === ''): ?>
+            <?php if ((string)$r['post_error'] !== '' && (string)$r['posted_reply_id'] === ''): ?>
+              <span class="pill pill--neg">posting failed</span>
               <div class="muted" style="font-size:11.5px"><?= e(mb_substr((string)$r['post_error'], 0, 90)) ?></div>
-            <?php elseif ((string)$r['posted_reply_id'] !== '' && (string)$r['draft'] !== ''): ?>
-              <div class="muted" style="font-size:11.5px">“<?= e(mb_substr((string)$r['draft'], 0, 90)) ?>”</div>
-              <?php if ((string)$r['mode'] === 'HOLDING' && (string)$r['status'] !== 'DONE'): ?>
-                <div style="font-size:11px"><a href="reply.php?id=<?= (int)$r['task_id'] ?>">write the real answer</a></div>
-              <?php endif; ?>
-            <?php elseif ((string)$r['mode'] === 'HOLDING' && (string)$r['status'] !== 'DONE'): ?>
-              <div class="muted" style="font-size:11.5px">held: “<?= e(mb_substr(ReplyAgent::holdingText((string)$r['draft_lang']), 0, 60)) ?>…”
-                — <a href="reply.php?id=<?= (int)$r['task_id'] ?>">write the real answer</a></div>
+            <?php elseif ((string)$r['mode'] === 'HOLDING'): ?>
+              <span class="pill pill--neu">holding sent</span>
+              <div class="muted" style="font-size:11.5px">the commenter was acknowledged; the real answer is owed</div>
             <?php else: ?>
-              <div class="muted" style="font-size:11.5px"><a href="reply.php?id=<?= (int)$r['task_id'] ?>">open in the Reply queue</a></div>
+              <span class="pill">untouched</span>
             <?php endif; ?>
-            <?php if (!empty($r['engine_code']) && $r['engine_code'] !== 'none'): ?>
-              <span class="muted" style="font-size:10.5px">drafted by <?= e((string)$r['engine_code']) ?></span>
-            <?php endif; ?>
-            <?php if (!empty($r['posted_reply_id']) && !empty($r['assigned_to']) && $r['assigned_to'] !== 'reply-agent'): ?>
-              <span class="muted" style="font-size:10.5px">posted by <?= e((string)$r['assigned_to']) ?></span>
-            <?php endif; ?>
+            <div style="font-size:11px"><a href="reply.php?id=<?= (int)$r['task_id'] ?>">write &amp; submit the reply</a></div>
           </td>
+          <td class="muted" style="font-size:11.5px"><?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+    <?php endif; ?>
+
+    <!-- 2 · the record of what was answered, by machine or person -->
+    <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);margin:20px 0 8px">
+      Replied · <?= count($replied) ?></h3>
+    <?php if (!$replied): ?>
+      <p class="muted" style="font-size:12px;margin:0 0 14px">No replies in this window yet.</p>
+    <?php else: ?>
+    <table class="tbl">
+      <thead><tr>
+        <th>Comment</th><th>Page</th><th>The reply</th><th>By</th><th style="width:90px">Posted</th>
+      </tr></thead>
+      <tbody>
+      <?php foreach ($replied as $r): ?>
+        <tr>
+          <td style="max-width:240px"><?= $commentCell($r) ?></td>
+          <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
+          <td style="max-width:260px" class="muted">
+            <?= $r['draft'] !== null && $r['draft'] !== ''
+                ? '“' . e(mb_substr((string)$r['draft'], 0, 110)) . '”'
+                : '<span style="font-size:11.5px">the reply is on Facebook (posted before this portal kept the words)</span>' ?>
+          </td>
+          <td><?= $repliedBy($r) ?></td>
           <td class="muted" style="font-size:11.5px">
-            <?= $r['posted_at'] ? e(date('M j, g:i A', strtotime((string)$r['posted_at'])))
-                : e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?>
+            <?= $r['posted_at'] ? e(date('M j, g:i A', strtotime((string)$r['posted_at']))) : '—' ?>
           </td>
         </tr>
       <?php endforeach; ?>
       </tbody>
     </table>
+    <?php endif; ?>
+
+    <!-- 3 · context: handled elsewhere, spam, small talk -->
+    <details style="margin-top:20px">
+      <summary style="cursor:pointer;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3)">
+        Handled &amp; no action · <?= count($rest) ?></summary>
+      <?php if ($rest): ?>
+      <table class="tbl" style="margin-top:8px">
+        <thead><tr>
+          <th>Comment</th><th>Page</th><th>Type</th><th>Why nothing is owed</th><th style="width:90px">When</th>
+        </tr></thead>
+        <tbody>
+        <?php foreach ($rest as $r): ?>
+          <tr>
+            <td style="max-width:260px"><?= $commentCell($r) ?></td>
+            <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
+            <td><span class="pill"><?= e((string)($r['category'] ?: $r['tag'] ?: '—')) ?></span></td>
+            <td class="muted" style="font-size:11.5px">
+              <?php if ($r['task_id'] !== null): ?>
+                marked handled in the Reply queue
+              <?php elseif ((int)$r['handled'] === 1): ?>
+                dealt with by the team in the marketing app
+              <?php else: ?>
+                the agent leaves spam and small talk alone
+              <?php endif; ?>
+            </td>
+            <td class="muted" style="font-size:11.5px"><?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+      <?php endif; ?>
+    </details>
     <?php endif; ?>
   </div>
 
