@@ -301,8 +301,10 @@ shell_head('Comment agent', 'agent.php', ['Action']);
     </table>
     <?php endif; ?>
 
-    <!-- 3 · context: handled elsewhere, spam, small talk -->
-    <details style="margin-top:20px">
+    <!-- 3 · context: handled elsewhere, spam, small talk. Open by
+         default when it is all this unit has, so a quiet unit's page
+         never reads as "no comments". -->
+    <details style="margin-top:20px"<?= (!$needsTouch && !$replied && $rest) ? ' open' : '' ?>>
       <summary style="cursor:pointer;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3)">
         Handled &amp; no action · <?= count($rest) ?></summary>
       <?php if ($rest): ?>
@@ -321,6 +323,8 @@ shell_head('Comment agent', 'agent.php', ['Action']);
                 marked handled in the Reply queue
               <?php elseif ((int)$r['handled'] === 1): ?>
                 dealt with by the team in the marketing app
+              <?php elseif (in_array((string)$r['tag'], ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD'], true)): ?>
+                already older than the agent's window when it arrived
               <?php else: ?>
                 the agent leaves spam and small talk alone
               <?php endif; ?>

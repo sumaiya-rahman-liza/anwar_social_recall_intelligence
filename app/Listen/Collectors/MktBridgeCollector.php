@@ -313,10 +313,15 @@ final class MktBridgeCollector extends Collector
     }
 
     /**
-     * The marketing app's Page name is the brand's name, with one
-     * tolerance: match ignoring case and punctuation, so "A1 Polymer"
-     * finds A1 Polymer whatever the register's exact spelling. A page
-     * with no matching brand is skipped and said so, never guessed.
+     * The marketing app's Page name is the brand's name, with two
+     * tolerances: match ignoring case and punctuation ("A1 Polymer"
+     * in any spelling), and ignoring a trailing corporate suffix --
+     * the Page is "Anwar Cement Ltd." and the brand is "Anwar
+     * Cement", and that one word silently dropped every comment the
+     * unit's Page received. Suffix-stripping is EXACT equality after
+     * the strip, never containment: containment would hand "Anwar
+     * Cement Sheet" to the Anwar Cement brand. A page with no
+     * matching brand is skipped and said so, never guessed.
      */
     private function brandForPage(string $page): ?array
     {
@@ -325,9 +330,15 @@ final class MktBridgeCollector extends Collector
         if ($b) return $b;
         $norm = static fn(string $s): string =>
             preg_replace('/[^a-z0-9]+/', '', mb_strtolower($s)) ?? '';
-        foreach (Db::rows("SELECT id, name, sbu_id FROM sl_brand
-                            WHERE kind='OWN' AND status='ACTIVE'") as $row) {
+        $bare = static fn(string $s): string =>
+            preg_replace('/(ltd|limited|plc|pvt|inc|co)$/', '', $s) ?? $s;
+        $own = Db::rows("SELECT id, name, sbu_id FROM sl_brand
+                          WHERE kind='OWN' AND status='ACTIVE'");
+        foreach ($own as $row) {
             if ($norm((string)$row['name']) === $norm($page)) return $row;
+        }
+        foreach ($own as $row) {
+            if ($bare($norm((string)$row['name'])) === $bare($norm($page))) return $row;
         }
         error_log("MktBridge: no OWN brand matches Facebook page '$page' -- post skipped");
         return null;
