@@ -210,6 +210,11 @@ $byRiskThenAge = static fn($a, $b) =>
 usort($groups['RED'], $byRiskThenAge);
 usort($groups['AMBER'], $byRiskThenAge);
 
+// GREEN: the newest REPLY first, not the newest comment -- "last
+// posted 4:39 PM" must be the first card under Replied.
+usort($groups['GREEN'], static fn($a, $b) =>
+    (string)($b['posted_at'] ?? '') <=> (string)($a['posted_at'] ?? ''));
+
 /* ============================================================
    HEALTH · the agent itself
    ============================================================ */
