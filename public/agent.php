@@ -135,7 +135,10 @@ if ($fCat)   { $where[] = "COALESCE(t.category, m.tag) = ?"; $args[] = $fCat; }
 if ($fBrand) { $where[] = "m.brand_id = ?";                  $args[] = $fBrand; }
 if ($fQ !== '') { $where[] = "(m.body LIKE ? OR m.author LIKE ?)"; $args[] = "%$fQ%"; $args[] = "%$fQ%"; }
 if ($fWho === 'AGENT') {
-    $where[] = "t.posted_reply_id <> '' AND t.assigned_to = 'reply-agent'";
+    // mode AUTO covers both installs' automatic replies: ones this
+    // portal posted (assigned reply-agent) and ones the dup guard
+    // recognised on Facebook after the office box posted them.
+    $where[] = "t.posted_reply_id <> '' AND t.mode = 'AUTO'";
 } elseif ($fWho === 'PERSON') {
     $where[] = "t.posted_reply_id <> '' AND t.assigned_to <> ''
                 AND t.assigned_to NOT IN ('reply-agent', 'already-answered')";
