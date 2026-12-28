@@ -116,6 +116,7 @@ $say(sprintf('%d new task(s) from triage.', $r['triaged']));
 if (ReplyAgent::enabled()) {
     $say(sprintf('%d replied in full, %d held with the holding line (a person follows up).',
         $r['auto'], $r['holding']));
+    if ($r['already']) $say(sprintf('%d already answered on Facebook — left untouched.', $r['already']));
 } else {
     $say(sprintf('%d draft(s) written into the Reply queue. Autopost is OFF; nothing was posted.',
         $r['drafted']));

@@ -242,6 +242,7 @@ const SL_NAV = [
                           ['ai-citations.php', 'Citations', 'link'], ['ai-actions.php', 'AI actions', 'bolt'],
                           ['ai-audits.php', 'Audits', 'doc']],
     'Action'          => [['alerts.php', 'Alarms', 'bell'], ['opportunities.php', 'Opportunities', 'bolt'],
+                          ['agent.php', 'Comment agent', 'spark'],
                           ['reply.php', 'Reply agent', 'reply'], ['briefs.php', 'Briefs', 'brief'],
                           ['channels.php', 'Channels', 'link'], ['setup.php', 'Setup', 'cog'],
                           ['references.php', 'References', 'doc']],

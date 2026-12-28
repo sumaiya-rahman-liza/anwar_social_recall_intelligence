@@ -18,3 +18,11 @@ if "%ANWAR_RELAY_TOKEN%"=="" (
 )
 docker exec anwar-social-listening-app-1 php /var/www/html/bin/yt-feed.php --pull
 docker exec anwar-social-listening-app-1 php /var/www/html/tools/relay_push.php --endpoint=https://174.138.29.159.nip.io/import.php --token=%ANWAR_RELAY_TOKEN%
+
+REM The Facebook reply agent lives on the CLOUD portal -- its database
+REM is the one the team reads. This only rings its doorbell: the portal
+REM pulls fresh comments from the marketing app and answers them
+REM itself, posting only if ITS environment says REPLY_AGENT_AUTOPOST.
+REM One home only -- running the agent here as well would answer every
+REM comment twice.
+curl -s -X POST "https://174.138.29.159.nip.io/agent-run.php?token=%ANWAR_RELAY_TOKEN%"

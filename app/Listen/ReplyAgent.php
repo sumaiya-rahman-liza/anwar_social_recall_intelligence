@@ -203,7 +203,7 @@ final class ReplyAgent
     {
         $post ??= self::enabled();
         $out = ['triaged' => 0, 'auto' => 0, 'holding' => 0, 'drafted' => 0,
-                'errors' => [], 'human' => []];
+                'already' => 0, 'errors' => [], 'human' => []];
 
         if (!self::ready()) {
             $out['errors'][] = 'sl_reply_task has no agent columns. Apply database/020_reply_agent.sql first.';
@@ -213,13 +213,9 @@ final class ReplyAgent
         $out['triaged'] = self::triage($maxAgeDays);
 
         foreach (self::pending($limit) as $row) {
-            $d = self::draft($row);
-
-            $autoable = in_array((string)$row['category'], self::AUTO_OK, true)
-                     && $d['safe'] && trim($d['reply']) !== '';
-
             if (!$post) {
                 // Drafting assistant only: the queue fills, nothing ships.
+                $d = self::draft($row);
                 Db::run("UPDATE sl_reply_task
                             SET draft = ?, draft_lang = ?, engine_code = ?
                           WHERE id = ? AND posted_reply_id = ''",
@@ -239,7 +235,7 @@ final class ReplyAgent
             }
 
             $pageId = self::pageIdFor($row);
-            $token  = self::pageToken($pageId, (string)$row['page_name']);
+            $token  = self::pageToken($pageId, (string)$row['page_id'], (string)$row['page_name']);
             if ($token === null) {
                 $msg = 'No Page token for ' . $row['page_name'] . ($pageId !== '' ? " ($pageId)" : '') . '. '
                      . 'Save one with bin/reply-agent.php --set-token=' . ($pageId !== '' ? $pageId : '<page_id>');
@@ -248,6 +244,37 @@ final class ReplyAgent
                 $out['human'][] = $row + ['why' => 'no Page token'];
                 continue;
             }
+
+            // Never answer twice. Another install of this portal, an
+            // earlier run, or a colleague replying by hand all look the
+            // same on Facebook -- and Facebook is the record that
+            // counts, so Facebook is what gets asked.
+            $dup = self::alreadyReplied($ids, $token);
+            if (is_string($dup) && $dup !== '') {
+                if (in_array((string)$row['category'], self::AUTO_OK, true)) {
+                    Db::run("UPDATE sl_reply_task
+                                SET status='DONE', mode='AUTO', posted_reply_id = ?,
+                                    posted_at = NOW(), done_at = NOW(),
+                                    assigned_to = 'already-answered'
+                              WHERE id = ?", [$dup, (int)$row['task_id']]);
+                } else {
+                    // The existing reply is most likely the holding
+                    // line; the real answer is still owed, so the task
+                    // stays open in the human queue.
+                    Db::run("UPDATE sl_reply_task
+                                SET mode='HOLDING', posted_reply_id = ?, posted_at = NOW(),
+                                    assigned_to = 'already-answered'
+                              WHERE id = ?", [$dup, (int)$row['task_id']]);
+                    $out['human'][] = $row + ['why' =>
+                        'the Page has already replied once (likely the holding line); the real answer is still owed'];
+                }
+                $out['already']++;
+                continue;
+            }
+
+            $d = self::draft($row);
+            $autoable = in_array((string)$row['category'], self::AUTO_OK, true)
+                     && $d['safe'] && trim($d['reply']) !== '';
 
             $message = $autoable ? trim($d['reply']) : self::holdingText($d['lang']);
             $r = ['ok' => false, 'id' => '', 'error' => 'no id tried'];
@@ -385,6 +412,67 @@ final class ReplyAgent
     }
 
     /* ============================================================
+       READ · has this Page already answered?
+       ============================================================ */
+
+    /** The Page id behind a token, asked of Graph once per token. */
+    private static array $selfIds = [];
+
+    private static function selfId(string $token): string
+    {
+        $k = substr(sha1($token), 0, 12);
+        if (!array_key_exists($k, self::$selfIds)) {
+            $j = self::graphGet('me?fields=id', $token);
+            self::$selfIds[$k] = (string)($j['id'] ?? '');
+        }
+        return self::$selfIds[$k];
+    }
+
+    /**
+     * The existing reply's id when the Page has already answered this
+     * comment; null when Facebook confirms it has not; '' when Facebook
+     * cannot say (comment gone, no access) -- the post attempt then
+     * surfaces the real error instead of this guard swallowing it.
+     *
+     * @param string[] $ids candidate ids from commentCandidates()
+     */
+    public static function alreadyReplied(array $ids, string $token): ?string
+    {
+        $self = self::selfId($token);
+        if ($self === '') return '';
+
+        foreach ($ids as $id) {
+            $j = self::graphGet(rawurlencode($id) . '/comments?fields=id,from{id}&limit=100', $token);
+            if (isset($j['error']) || !isset($j['data'])) continue;
+            foreach ((array)$j['data'] as $c) {
+                if ((string)($c['from']['id'] ?? '') === $self) return (string)$c['id'];
+            }
+            return null;
+        }
+        return '';
+    }
+
+    private static function graphGet(string $path, string $token): array
+    {
+        $url = self::GRAPH . $path . (str_contains($path, '?') ? '&' : '?')
+             . 'access_token=' . rawurlencode($token);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_USERAGENT      => Http::UA,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+        if ($ca = Env::get('HTTP_CA_BUNDLE', '')) curl_setopt($ch, CURLOPT_CAINFO, $ca);
+        $raw = curl_exec($ch);
+        curl_close($ch);
+        $j = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        return is_array($j) ? $j : [];
+    }
+
+    /* ============================================================
        POST · one comment reply through the Graph API
        ============================================================ */
 
@@ -438,18 +526,27 @@ final class ReplyAgent
      * cannot be used here: they are sealed under that app's key, not
      * SL_KEY.
      */
-    public static function pageToken(string $pageId, string $handle = ''): ?string
+    public static function pageToken(string ...$labels): ?string
     {
-        if ($pageId !== '') {
-            $env = Env::get('FB_PAGE_TOKEN_' . $pageId, '');
-            if ($env !== '') return $env;
+        // Every identity the Page is known by: the permalink's numeric
+        // id, the channel's external_id, the handle. Permalinks
+        // sometimes carry an id that is NOT the Page id (reels, and
+        // some /posts/ URLs), so no single one of these can be trusted
+        // alone -- the first label that finds a token wins.
+        $labels = array_values(array_unique(array_filter($labels)));
+
+        foreach ($labels as $l) {
+            if (ctype_digit($l)) {
+                $env = Env::get('FB_PAGE_TOKEN_' . $l, '');
+                if ($env !== '') return $env;
+            }
         }
 
-        foreach (array_filter([$pageId, $handle]) as $label) {
+        foreach ($labels as $l) {
             $sealed = Db::one(
                 "SELECT secret_enc FROM sl_credential
                   WHERE platform = 'FACEBOOK' AND label = ? AND status = 'ACTIVE'",
-                ['PAGE:' . $label]);
+                ['PAGE:' . $l]);
             if (is_string($sealed) && $sealed !== '') {
                 $t = Crypto::open($sealed);
                 if ($t !== null && $t !== '') return $t;

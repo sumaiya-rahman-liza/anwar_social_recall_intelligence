@@ -69,6 +69,15 @@ services:
       # sealed via bin/reply-agent.php --set-token.
       REPLY_AGENT_AUTOPOST: ${REPLY_AGENT_AUTOPOST:-false}
       FB_PAGE_TOKEN: ${FB_PAGE_TOKEN:-}
+      # One never-expiring Page token per Anwar Page (compose cannot
+      # pass wildcards, so the five are named). Set these on the
+      # Dokploy Environment tab; sealing them into the database with
+      # bin/reply-agent.php --set-token works as well.
+      FB_PAGE_TOKEN_894265354083110: ${FB_PAGE_TOKEN_894265354083110:-}   # A1 Polymer
+      FB_PAGE_TOKEN_710219972401813: ${FB_PAGE_TOKEN_710219972401813:-}   # Anwar Cement Ltd.
+      FB_PAGE_TOKEN_1427830340793459: ${FB_PAGE_TOKEN_1427830340793459:-} # Anwar Ispat
+      FB_PAGE_TOKEN_281845512023350: ${FB_PAGE_TOKEN_281845512023350:-}   # Anwar Cement Sheet
+      FB_PAGE_TOKEN_103103134662933: ${FB_PAGE_TOKEN_103103134662933:-}   # Anwar Dura Roof
 
       # There is no scheduler in this container, so the dashboard
       # catches up on its own -- bounded and lock-guarded.
