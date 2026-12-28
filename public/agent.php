@@ -113,6 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
    ============================================================ */
 $fCat   = in_array($_GET['cat']   ?? '', ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD', 'SPAM', 'OTHER'], true) ? $_GET['cat'] : '';
 $fLight = in_array($_GET['light'] ?? '', ['RED', 'AMBER', 'GREEN', 'GREY'], true) ? $_GET['light'] : '';
+$fWho   = in_array($_GET['who']   ?? '', ['AGENT', 'PERSON'], true) ? $_GET['who'] : '';
 $fBrand = (int)($_GET['brand'] ?? 0);
 $fDays  = max(1, min(365, (int)($_GET['days'] ?? 30)));
 $fQ     = trim((string)($_GET['q'] ?? ''));
@@ -133,6 +134,12 @@ if ($unit)   { $where[] = "(COALESCE(t.sbu_id, m.sbu_id) IS NULL OR COALESCE(t.s
 if ($fCat)   { $where[] = "COALESCE(t.category, m.tag) = ?"; $args[] = $fCat; }
 if ($fBrand) { $where[] = "m.brand_id = ?";                  $args[] = $fBrand; }
 if ($fQ !== '') { $where[] = "(m.body LIKE ? OR m.author LIKE ?)"; $args[] = "%$fQ%"; $args[] = "%$fQ%"; }
+if ($fWho === 'AGENT') {
+    $where[] = "t.posted_reply_id <> '' AND t.assigned_to = 'reply-agent'";
+} elseif ($fWho === 'PERSON') {
+    $where[] = "t.posted_reply_id <> '' AND t.assigned_to <> ''
+                AND t.assigned_to NOT IN ('reply-agent', 'already-answered')";
+}
 
 $rows = Db::rows(
     "SELECT m.id AS mention_id, m.author, m.body, m.said_at, m.url, m.sentiment,
@@ -449,6 +456,11 @@ shell_head('Comment agent', 'agent.php', ['Action']);
                         'LEAD' => 'Buyers', 'SPAM' => 'Spam', 'OTHER' => 'Other'] as $v => $t): ?>
           <option value="<?= $v ?>"<?= $fCat === $v ? ' selected' : '' ?>><?= $t ?></option>
         <?php endforeach; ?>
+      </select>
+      <select name="who" style="width:auto" data-autosubmit>
+        <option value="">Replied by anyone</option>
+        <option value="AGENT"<?= $fWho === 'AGENT' ? ' selected' : '' ?>>🤖 Replied by the agent</option>
+        <option value="PERSON"<?= $fWho === 'PERSON' ? ' selected' : '' ?>>👤 Replied by a person</option>
       </select>
       <select name="days" style="width:auto" data-autosubmit>
         <?php foreach ([7, 30, 90] as $d): ?>

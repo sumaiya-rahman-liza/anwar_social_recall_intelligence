@@ -542,6 +542,19 @@ final class ReplyAgent
             $j = self::graphGet(rawurlencode($id)
                 . '/comments?fields=id,message,created_time,from,is_hidden&limit=50', $token);
             if (isset($j['error']) || !isset($j['data'])) continue;
+
+            // The bridge rarely carries the commenter's name; Graph
+            // does. Fill it in while we are here, so the cards stop
+            // saying "No name". Only ever fills a blank -- a name the
+            // marketing app already supplied is left alone.
+            $meta = self::graphGet(rawurlencode($id) . '?fields=from', $token);
+            $name = (string)($meta['from']['name'] ?? '');
+            if ($name !== '') {
+                Db::run("UPDATE sl_mention SET author = ?
+                          WHERE id = ? AND (author = '' OR author IS NULL)",
+                    [mb_substr($name, 0, 190), (int)$row['mention_id']]);
+            }
+
             $out = [];
             foreach ((array)$j['data'] as $c) {
                 $out[] = [
