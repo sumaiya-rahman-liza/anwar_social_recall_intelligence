@@ -40,16 +40,10 @@ $current ??= $queue[0] ?? null;
 
 /* The guardrails. Deliberately specific to building materials: a
    careless reply about a structural product is a warranty problem,
-   not just a PR one. */
-$guardrails = [
-    'Never confirm a batch fault until Quality has checked the batch number.',
-    'No refunds, replacements or site visits promised without an approved policy reference.',
-    'Never ask for phone numbers, NID or account details in a public comment.',
-    'Grade and strength claims must match the published test certificate exactly.',
-    'Move anything about a structural failure to a private channel immediately, and tell Quality.',
-    'Price quotes go to the dealer list — never quote a rate in a public thread.',
-    'Every factual claim must name the source it came from.',
-];
+   not just a PR one. The reply agent is bound by the same list --
+   ReplyAgent bakes it into the drafting prompt. */
+$guardrails = ReplyAgent::GUARDRAILS;
+$agentOn = ReplyAgent::enabled();
 
 $arms = BrandRegistry::arms(Unit::id());
 $bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
@@ -58,8 +52,14 @@ shell_head('Reply agent', 'reply.php', ['Action']);
 
 <h1>Reply agent</h1>
 <p class="lede">
-  The queue of public comments waiting on a person — complaints and buyers first. Drafting
-  happens here; <strong>posting does not</strong>. This portal never publishes to a platform.
+  The queue of public comments waiting on a person — complaints and buyers first.
+  <?php if ($agentOn): ?>
+    The reply agent answers safe questions and praise itself; everything here got only the
+    holding line (“our team will get back to you”), so <strong>the commenter is waiting on you</strong>.
+  <?php else: ?>
+    The reply agent drafts here but <strong>posting stays manual</strong> until
+    REPLY_AGENT_AUTOPOST is switched on in the environment.
+  <?php endif; ?>
 </p>
 
 <?php notice($msg === '' ? '' : e($msg), $tone); ?>
@@ -92,6 +92,7 @@ shell_head('Reply agent', 'reply.php', ['Action']);
         <span class="kan__meta">
           <?= riskPill((string)$q['risk']) ?>
           <?php if ($q['category']): ?><span class="pill"><?= e((string)$q['category']) ?></span><?php endif; ?>
+          <?php if (($q['mode'] ?? '') === 'HOLDING'): ?><span class="pill">holding sent</span><?php endif; ?>
         </span>
       </a>
     <?php endforeach; ?>
@@ -129,6 +130,18 @@ shell_head('Reply agent', 'reply.php', ['Action']);
 
     <div class="post" style="margin-top:12px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);margin:0 0 9px">Draft a reply</h3>
+      <?php if (($current['mode'] ?? '') === 'HOLDING' && !empty($current['posted_at'])): ?>
+        <?php notice('The agent already posted the holding line on '
+          . e(date('M j, g:i A', strtotime((string)$current['posted_at'])))
+          . ' — the commenter has been acknowledged and is waiting for the real answer. '
+          . 'The draft below is the engine\'s suggestion'
+          . (empty($current['engine_code']) || $current['engine_code'] === 'none'
+             ? '' : ' (' . e((string)$current['engine_code']) . ')')
+          . '; it has not been checked by anyone.', 'info'); ?>
+      <?php elseif (!empty($current['post_error'])): ?>
+        <?php notice('<strong>Posting failed:</strong> ' . e((string)$current['post_error'])
+          . ' — nothing reached the commenter. Reply by hand from the permalink above.', 'bad'); ?>
+      <?php endif; ?>
       <form method="post">
         <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
         <input type="hidden" name="id" value="<?= (int)$current['id'] ?>">
@@ -150,9 +163,16 @@ shell_head('Reply agent', 'reply.php', ['Action']);
         </div>
       </form>
       <p class="muted" style="font-size:11.5px;margin:11px 0 0">
-        <strong>No auto-send, by design.</strong> A reply from a building-materials brand can
-        become a warranty commitment. A person writes it, a person posts it, and this portal
-        keeps the record.
+        <?php if ($agentOn): ?>
+          <strong>What lands here is held back on purpose.</strong> The agent answers only what
+          is safe under the guardrails; complaints, buyers and anything needing a company fact
+          wait for a person. You write it, you post it from the permalink, and this portal
+          keeps the record.
+        <?php else: ?>
+          <strong>No auto-send, by design.</strong> A reply from a building-materials brand can
+          become a warranty commitment. A person writes it, a person posts it, and this portal
+          keeps the record.
+        <?php endif; ?>
       </p>
     </div>
     <?php endif; ?>

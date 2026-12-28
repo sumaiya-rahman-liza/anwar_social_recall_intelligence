@@ -62,6 +62,14 @@ services:
       IG_ACCESS_TOKEN: ${IG_ACCESS_TOKEN:-}
       IG_USER_ID: ${IG_USER_ID:-}
 
+      # The Facebook reply agent (bin/reply-agent.php). OFF by
+      # default: it triages and drafts but never posts. true lets it
+      # answer safe comments itself and post the holding line on the
+      # rest. Page tokens go in per Page: FB_PAGE_TOKEN_<pageid>, or
+      # sealed via bin/reply-agent.php --set-token.
+      REPLY_AGENT_AUTOPOST: ${REPLY_AGENT_AUTOPOST:-false}
+      FB_PAGE_TOKEN: ${FB_PAGE_TOKEN:-}
+
       # There is no scheduler in this container, so the dashboard
       # catches up on its own -- bounded and lock-guarded.
       SYNC_ON_PAGELOAD: ${SYNC_ON_PAGELOAD:-true}

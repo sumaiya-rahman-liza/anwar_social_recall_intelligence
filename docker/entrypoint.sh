@@ -354,6 +354,14 @@ else
   say "remarks table already present, skipping 019"
 fi
 
+HAS_RAGENT=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='${DB_NAME}' AND table_name='sl_reply_task' AND column_name='mode'" 2>/dev/null || echo 0)
+if [ "$HAS_RAGENT" = "0" ]; then
+  say "applying 020_reply_agent.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/020_reply_agent.sql || say "020 partially applied"
+else
+  say "reply agent columns already present, skipping 020"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
