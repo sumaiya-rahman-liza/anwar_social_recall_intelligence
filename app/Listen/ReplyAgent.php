@@ -15,16 +15,18 @@ declare(strict_types=1);
  * A reply from a building-materials brand can become a warranty
  * commitment, so the agent never improvises on anything that could:
  *
- *   - COMPLAINT and LEAD are never answered in substance by the
- *     machine. They get the HOLDING line ("thank you, our team will
- *     get back to you"), a task in the human queue, an alert, and an
- *     email. The commenter hears something within the hour; the real
- *     answer comes from a person.
- *   - QUESTION and PRAISE are answered only when the engine itself
- *     says the reply is safe under the guardrails below AND needs no
- *     company fact it was not given. Anything else: HOLDING.
- *   - SPAM and OTHER are left alone entirely. Replying to spam
- *     feeds it.
+ *   - EVERY eligible comment gets an initial reply within the hour,
+ *     tailored to what was said. Safe ones get the full answer and
+ *     close; the rest get the engine's acknowledgment of that
+ *     specific comment (fixed holding line only if no engine was
+ *     awake) and wait for a person.
+ *   - CRITICAL never closes on the machine's word: a COMPLAINT, or
+ *     anything flagged HIGH risk, stays in the human queue after its
+ *     acknowledgment -- with an alert and an email.
+ *   - LEAD closes automatically only with the routing reply (inbox /
+ *     dealer line, never a number in public); QUESTION closes only
+ *     when the engine needs no fact it was not given.
+ *   - SPAM alone is left unanswered. Replying to spam feeds it.
  *
  * Scope is structural, not judged: a mention is eligible only if it
  * provably sits on one of OUR OWN Pages' posts. Two provenances
@@ -59,10 +61,16 @@ final class ReplyAgent
 
     private const GRAPH = 'https://graph.facebook.com/v24.0/';
 
-    /** Tags the agent may answer in substance, when the engine says safe. */
-    private const AUTO_OK = ['QUESTION', 'PRAISE'];
-    /** Tags that always go to a person, holding line only. */
-    private const HUMAN_ONLY = ['COMPLAINT', 'LEAD'];
+    /**
+     * Tags the agent may answer in substance, when the engine says
+     * safe. LEAD is here because the correct lead reply -- thank the
+     * buyer, route them to the inbox or dealer line, never a number
+     * in public -- needs no company fact and closes the loop. OTHER
+     * is small talk; a friendly acknowledgment finishes it.
+     */
+    private const AUTO_OK = ['QUESTION', 'PRAISE', 'LEAD', 'OTHER'];
+    /** Tags that always wait for a person after the acknowledgment. */
+    private const HUMAN_ONLY = ['COMPLAINT'];
 
     public static function enabled(): bool
     {
@@ -110,7 +118,7 @@ final class ReplyAgent
               WHERE m.platform = 'FACEBOOK'
                 AND m.is_demo = 0
                 AND m.handled = 0
-                AND m.tag IN ('QUESTION','PRAISE','COMPLAINT','LEAD')
+                AND m.tag IN ('QUESTION','PRAISE','COMPLAINT','LEAD','OTHER')
                 AND m.said_at >= (NOW() - INTERVAL ? DAY)
                 AND " . self::OWN_POST . "
                 AND NOT EXISTS (SELECT 1 FROM sl_reply_task t WHERE t.mention_id = m.id)",
@@ -283,10 +291,20 @@ final class ReplyAgent
             }
 
             $d = self::draft($row);
-            $autoable = in_array((string)$row['category'], self::AUTO_OK, true)
+
+            // Critical stays with a person whatever the engine says:
+            // a complaint, or anything the classifier flagged HIGH.
+            $critical = in_array((string)$row['category'], self::HUMAN_ONLY, true)
+                     || (string)$row['risk'] === 'HIGH';
+            $autoable = !$critical
+                     && in_array((string)$row['category'], self::AUTO_OK, true)
                      && $d['safe'] && trim($d['reply']) !== '';
 
-            $message = $autoable ? trim($d['reply']) : self::holdingText($d['lang']);
+            // Nobody waits in silence: the full reply when it is safe,
+            // otherwise the engine's acknowledgment of THIS comment,
+            // and the fixed holding line only when no engine answered.
+            $message = $autoable ? trim($d['reply'])
+                     : ($d['ack'] !== '' ? $d['ack'] : self::holdingText($d['lang']));
             $r = ['ok' => false, 'id' => '', 'error' => 'no id tried'];
             foreach ($ids as $id) {
                 $r = self::postReply($id, $message, $token);
@@ -354,7 +372,7 @@ final class ReplyAgent
     public static function draft(array $row): array
     {
         $lang = preg_match('/\p{Bengali}/u', (string)$row['body']) ? 'Bangla' : 'English';
-        $none = ['safe' => false, 'reply' => '', 'lang' => $lang,
+        $none = ['safe' => false, 'reply' => '', 'ack' => '', 'lang' => $lang,
                  'reason' => 'No answer engine was awake to draft a reply.', 'engine' => ''];
 
         $candidates = array_filter(AiEngine::active(),
@@ -367,16 +385,21 @@ final class ReplyAgent
         $system = 'You write public replies for the official Facebook Page of a building-materials '
                 . 'company in Bangladesh. You are given ONE public comment on the Page\'s own post. '
                 . 'Return ONLY a JSON object -- no prose, no markdown fences -- with keys: '
-                . '"safe" (boolean), "reply" (string), "lang" ("Bangla"|"English"|"Banglish"), '
-                . '"reason" (one short line). '
-                . 'The reply must be in the SAME language and script the commenter used, warm and brief '
-                . '(under 60 words), at most one emoji, and must not invent any company fact. '
-                . 'Set safe=true ONLY if a direct public reply is appropriate AND it breaks none of '
-                . 'these rules: '
-                . implode(' ', self::GUARDRAILS) . ' '
+                . '"safe" (boolean), "reply" (string), "ack" (string), '
+                . '"lang" ("Bangla"|"English"|"Banglish"), "reason" (one short line). '
+                . 'Everything you write must be in the SAME language and script the commenter used, '
+                . 'warm and brief (under 60 words), at most one emoji, never inventing a company fact. '
+                . '"reply" is the full answer. Set safe=true ONLY if posting it breaks none of these '
+                . 'rules: ' . implode(' ', self::GUARDRAILS) . ' '
                 . 'Also unsafe: anything needing a fact you were not given (a price, stock, dealer '
                 . 'location, delivery date, or spec value). '
-                . 'If safe=false, still put your best suggested reply in "reply" for a human to review.';
+                . 'One exception that IS safe: a buyer asking price or availability is correctly '
+                . 'answered by thanking them and asking them to message the Page inbox or the dealer '
+                . 'line -- that routing reply quotes nothing and may be posted. '
+                . '"ack" is different: one or two sentences acknowledging THIS specific comment, '
+                . 'promising only that our team will follow up -- no facts, no commitments, no '
+                . 'apology that admits fault. The ack is what gets posted immediately when the full '
+                . 'reply must wait for a person, so write it even when safe=true.';
 
         $user = 'Page: ' . $row['page_name'] . ' (brand: ' . ($row['brand_name'] ?? '') . ")\n"
               . 'Our post: ' . mb_substr((string)($row['post_title'] ?? ''), 0, 200) . "\n"
@@ -392,6 +415,7 @@ final class ReplyAgent
             return [
                 'safe'   => (bool)($j['safe'] ?? false),
                 'reply'  => trim((string)($j['reply'] ?? '')),
+                'ack'    => trim((string)($j['ack'] ?? '')),
                 'lang'   => in_array($j['lang'] ?? '', ['Bangla', 'English', 'Banglish'], true)
                             ? (string)$j['lang'] : $lang,
                 'reason' => trim((string)($j['reason'] ?? '')),

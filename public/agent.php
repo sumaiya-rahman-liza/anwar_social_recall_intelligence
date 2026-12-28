@@ -8,7 +8,7 @@ declare(strict_types=1);
  * traffic light:
  *
  *   RED    nobody has answered the commenter yet -- act now
- *   AMBER  the holding line went out; the real answer is still owed
+ *   AMBER  an acknowledgment went out; the real answer is still owed
  *   GREEN  replied (by the agent or by a person) or handled
  *   GREY   spam and small talk, left alone on purpose
  *
@@ -250,7 +250,7 @@ $ownBrands = Db::rows(
    RENDERING HELPERS
    ============================================================ */
 $COLOR = ['RED' => '#dc2626', 'AMBER' => '#d97706', 'GREEN' => '#16a34a', 'GREY' => '#9ca3af'];
-$LABEL = ['RED' => 'Not replied — act now', 'AMBER' => 'Holding sent — answer owed',
+$LABEL = ['RED' => 'Not replied — act now', 'AMBER' => 'Acknowledged — answer owed',
           'GREEN' => 'Replied / handled', 'GREY' => 'No action needed'];
 
 $dot = static fn(string $l): string =>
@@ -260,12 +260,12 @@ $dot = static fn(string $l): string =>
 /* How the system writes, by intent -- shown on every card and in the
    legend, so the behaviour is never a mystery. */
 $intentHow = [
-    'QUESTION'  => 'Answered in full by the agent only when the engine judges it safe under the guardrails — no price, no stock, no spec it was not given. Otherwise: holding line, then a person.',
+    'QUESTION'  => 'Answered in full when the engine needs no fact it was not given. Otherwise an acknowledgment of the question goes out at once, and a person supplies the real answer.',
     'PRAISE'    => 'A warm, individual thank-you, written in the commenter\'s own language, posted automatically.',
-    'COMPLAINT' => 'Never answered in substance by the machine. Holding line, alarm to the team, and a person writes and submits the real reply.',
-    'LEAD'      => 'A buyer. No rate is ever quoted in a public thread — the agent acknowledges, and a person routes them to the dealer answer.',
-    'SPAM'      => 'Left alone on purpose. Replying to spam feeds it.',
-    'OTHER'     => 'Small talk. Nothing is owed.',
+    'COMPLAINT' => 'Critical, so it never closes on the machine\'s word: a tailored acknowledgment goes out at once, the team is alarmed, and a person writes and submits the real reply.',
+    'LEAD'      => 'A buyer. The agent thanks them and routes to the inbox or dealer line — never a number in a public thread. That routing reply usually closes it; a person follows up with the dealer answer.',
+    'SPAM'      => 'The one thing left unanswered, on purpose. Replying to spam feeds it.',
+    'OTHER'     => 'Small talk gets a friendly acknowledgment, so no commenter is ignored.',
 ];
 
 $repliedBy = static function (array $r): string {
@@ -379,7 +379,7 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
         <?php else: /* RED or AMBER: the composer lives here */ ?>
           <?php if ($light === 'AMBER' && !empty($r['posted_at'])): ?>
             <p class="muted" style="font-size:11.5px;margin:9px 0 0">
-              The holding line went out <?= e(date('M j, g:i A', strtotime((string)$r['posted_at']))) ?> —
+              The acknowledgment went out <?= e(date('M j, g:i A', strtotime((string)$r['posted_at']))) ?> —
               the commenter has been acknowledged and is waiting for the real answer.
             </p>
           <?php elseif ((string)$r['post_error'] !== ''): ?>
@@ -424,7 +424,7 @@ shell_head('Comment agent', 'agent.php', ['Action']);
 <p class="lede">
   Every public comment on our own Facebook Pages, one card each, one light each:
   <span style="color:#dc2626;font-weight:600">red</span> means nobody has answered yet,
-  <span style="color:#d97706;font-weight:600">amber</span> means the holding line went out and the
+  <span style="color:#d97706;font-weight:600">amber</span> means an acknowledgment went out and the
   real answer is owed, <span style="color:#16a34a;font-weight:600">green</span> means replied — by
   the agent or by a person — or handled. Open a red or amber card and the reply is written and
   submitted right there.
@@ -435,7 +435,7 @@ shell_head('Comment agent', 'agent.php', ['Action']);
 <div class="grid g4">
   <?php
   kpi('🔴 Not replied', num(count($groups['RED'])), '', 'nobody has answered these yet');
-  kpi('🟡 Answer owed', num(count($groups['AMBER'])), '', 'holding line sent, a person finishes it');
+  kpi('🟡 Answer owed', num(count($groups['AMBER'])), '', 'acknowledged, a person finishes it');
   kpi('🟢 Replied / handled', num(count($groups['GREEN'])), '', 'by the agent, a person, or the team');
   kpi('Agent', $autopost ? '<span class="pill pill--pos">ON</span>' : '<span class="pill pill--neu">drafting only</span>',
       '', $tokenOk . '/' . count($pages) . ' Page tokens · ' . count($engines) . ' engines · last posted '
