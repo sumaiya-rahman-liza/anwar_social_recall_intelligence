@@ -17,21 +17,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($id && $do === 'save') {
             Db::run("UPDATE sl_reply_task SET draft = ?, draft_lang = ? WHERE id = ?",
                 [(string)($_POST['draft'] ?? ''), (string)($_POST['lang'] ?? 'Bangla'), $id]);
-            $msg = 'Draft saved. It still needs a human to post it — this portal never publishes.';
+            $msg = 'Draft saved. Nothing is posted until you press Submit.';
         } elseif ($id && $do === 'complete') {
             Db::run("UPDATE sl_reply_task SET status='DONE', done_at=NOW() WHERE id = ?", [$id]);
             $msg = 'Marked as handled.';
-        } elseif ($id && $do === 'approve') {
-            Db::run("UPDATE sl_reply_task SET status='NEEDS_APPROVAL' WHERE id = ?", [$id]);
-            $msg = 'Sent for approval.';
+        } elseif ($id && $do === 'submit') {
+            // Submit = post this reply to Facebook as the Page, now.
+            // No approval step: the person writing the words is the
+            // person sending them, exactly as it would be on Facebook
+            // itself. The guardrails on the right are the review.
+            $draft = trim((string)($_POST['draft'] ?? ''));
+            $lang  = (string)($_POST['lang'] ?? 'Bangla');
+            Db::run("UPDATE sl_reply_task SET draft = ?, draft_lang = ? WHERE id = ?",
+                [$draft, $lang, $id]);
+
+            $row = Db::row(
+                "SELECT t.id AS task_id, m.ext_id, m.url,
+                        ch.external_id AS page_id, ch.handle AS page_name
+                   FROM sl_reply_task t
+                   JOIN sl_mention m  ON m.id = t.mention_id
+                   JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                                     AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+                  WHERE t.id = ?", [$id]);
+
+            if ($draft === '') {
+                $msg = 'Write the reply first — Submit sends exactly what is in the box.'; $tone = 'bad';
+            } elseif (!$row) {
+                $msg = 'This task has no Facebook comment behind it (or the Page is not an owned channel), '
+                     . 'so there is nowhere to post. Reply from the permalink and mark it handled.'; $tone = 'bad';
+            } else {
+                $ids   = ReplyAgent::commentCandidates($row);
+                $token = ReplyAgent::pageToken(ReplyAgent::pageIdFor($row),
+                    (string)$row['page_id'], (string)$row['page_name']);
+                if (!$ids) {
+                    $msg = 'The collected permalink carries no comment id, so the portal cannot aim the reply. '
+                         . 'Open the live comment, reply there, and mark this handled.'; $tone = 'bad';
+                } elseif ($token === null) {
+                    $msg = 'No Page token for ' . e((string)$row['page_name'])
+                         . '. Save one with bin/reply-agent.php --set-token, then Submit again.'; $tone = 'bad';
+                } else {
+                    $r = ['ok' => false, 'id' => '', 'error' => 'no id tried'];
+                    foreach ($ids as $cid) {
+                        $r = ReplyAgent::postReply($cid, $draft, $token);
+                        if ($r['ok']) break;
+                    }
+                    if ($r['ok']) {
+                        Db::run("UPDATE sl_reply_task
+                                    SET status='DONE', done_at=NOW(), posted_reply_id = ?,
+                                        posted_at=NOW(), post_error='', assigned_to = ?
+                                  WHERE id = ?",
+                            [$r['id'], mb_substr((string)(Auth::user()['full_name'] ?? 'portal'), 0, 120), $id]);
+                        $msg = 'Posted to Facebook as ' . e((string)$row['page_name']) . '. The record is kept here.';
+                    } else {
+                        Db::run("UPDATE sl_reply_task SET post_error = ? WHERE id = ?",
+                            [mb_substr($r['error'], 0, 500), $id]);
+                        $msg = 'Facebook refused it: ' . e($r['error'])
+                             . ' — the draft is saved; reply from the permalink if this persists.'; $tone = 'bad';
+                    }
+                }
+            }
         }
     }
 }
 
-$tab = ($_GET['tab'] ?? 'NEEDS_REPLY') === 'NEEDS_APPROVAL' ? 'NEEDS_APPROVAL' : 'NEEDS_REPLY';
-$queue = Insights::replyQueue($tab, $scope);
-$nReply   = count(Insights::replyQueue('NEEDS_REPLY', $scope));
-$nApprove = count(Insights::replyQueue('NEEDS_APPROVAL', $scope));
+// One queue. The approval tab is gone: whoever writes the reply
+// submits it, and Submit posts it to Facebook as the Page.
+$queue = Insights::replyQueue('OPEN', $scope);
 
 $sel = (int)($_GET['id'] ?? 0);
 $current = null;
@@ -54,20 +105,17 @@ shell_head('Reply agent', 'reply.php', ['Action']);
 <p class="lede">
   The queue of public comments waiting on a person — complaints and buyers first.
   <?php if ($agentOn): ?>
-    The reply agent answers safe questions and praise itself; everything here got only the
-    holding line (“our team will get back to you”), so <strong>the commenter is waiting on you</strong>.
-  <?php else: ?>
-    The reply agent drafts here but <strong>posting stays manual</strong> until
-    REPLY_AGENT_AUTOPOST is switched on in the environment.
+    The agent answers safe questions and praise itself; everything here got only the holding
+    line (“our team will get back to you”), so <strong>the commenter is waiting on you</strong>.
   <?php endif; ?>
+  Write the answer and press <strong>Submit</strong> — the portal posts it to Facebook as the Page.
 </p>
 
 <?php notice($msg === '' ? '' : e($msg), $tone); ?>
 
 <div class="toolbar">
   <div class="tabs">
-    <a href="reply.php?tab=NEEDS_REPLY" class="<?= $tab === 'NEEDS_REPLY' ? 'is-active' : '' ?>">Needs reply <?= $nReply ?></a>
-    <a href="reply.php?tab=NEEDS_APPROVAL" class="<?= $tab === 'NEEDS_APPROVAL' ? 'is-active' : '' ?>">Needs approval <?= $nApprove ?></a>
+    <span class="is-active" style="padding:6px 10px">Needs a person · <?= count($queue) ?></span>
   </div>
 </div>
 
@@ -83,7 +131,7 @@ shell_head('Reply agent', 'reply.php', ['Action']);
   <div class="qlist">
     <?php foreach ($queue as $q): ?>
       <a class="qitem<?= $current && (int)$q['id'] === (int)$current['id'] ? ' is-active' : '' ?>"
-         href="reply.php?tab=<?= $tab ?>&id=<?= (int)$q['id'] ?>">
+         href="reply.php?id=<?= (int)$q['id'] ?>">
         <span class="qitem__top">
           <span class="qitem__who"><?= e((string)($q['author'] ?? 'Unknown')) ?></span>
           <span class="qitem__when"><?= $q['said_at'] ? e(date('M j, g:i A', strtotime((string)$q['said_at']))) : '' ?></span>
@@ -156,23 +204,16 @@ shell_head('Reply agent', 'reply.php', ['Action']);
           </select>
           <span class="toolbar__sp"></span>
           <button class="btn btn--ghost" name="do" value="save">Save draft</button>
-          <?php if ($tab === 'NEEDS_REPLY'): ?>
-            <button class="btn btn--ghost" name="do" value="approve">Send for approval</button>
-          <?php endif; ?>
-          <button class="btn btn--dark" name="do" value="complete">Mark as handled</button>
+          <button class="btn btn--ghost" name="do" value="complete">Mark as handled</button>
+          <button class="btn btn--dark" name="do" value="submit"
+                  onclick="return confirm('Post this reply to Facebook as the Page?')">Submit — post to Facebook</button>
         </div>
       </form>
       <p class="muted" style="font-size:11.5px;margin:11px 0 0">
-        <?php if ($agentOn): ?>
-          <strong>What lands here is held back on purpose.</strong> The agent answers only what
-          is safe under the guardrails; complaints, buyers and anything needing a company fact
-          wait for a person. You write it, you post it from the permalink, and this portal
-          keeps the record.
-        <?php else: ?>
-          <strong>No auto-send, by design.</strong> A reply from a building-materials brand can
-          become a warranty commitment. A person writes it, a person posts it, and this portal
-          keeps the record.
-        <?php endif; ?>
+        <strong>Submit posts for real.</strong> What lands in this queue is held back on
+        purpose — complaints, buyers and anything needing a company fact wait for a person.
+        You write it, Submit sends it as the Page, and this portal keeps the record: who
+        posted what, when, and Facebook's id for the reply.
       </p>
     </div>
     <?php endif; ?>

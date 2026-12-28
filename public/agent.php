@@ -4,10 +4,12 @@ declare(strict_types=1);
 /*
  * The comment agent, on one screen.
  *
- * Everything the agent does lives here: which comments came in, how
- * each was classified, what the agent posted back (the real reply or
- * the holding line), what failed, and who gets told. The Reply screen
- * stays the place a person WRITES; this is the place a person CHECKS.
+ * The ledger is COMMENT-driven, not task-driven: every public comment
+ * on our own Pages' posts appears here, whatever became of it -- the
+ * agent's reply, the human's submitted reply, the holding line, a
+ * failure, "handled" by the team in the marketing app, or nothing at
+ * all (spam is left alone on purpose). The Reply screen stays the
+ * place a person WRITES; this is the place a person CHECKS.
  */
 
 require __DIR__ . '/../app/bootstrap.php';
@@ -19,50 +21,70 @@ $arms = BrandRegistry::arms($unit);
 $bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
 /* ---------- filters, all GET so a view is a shareable URL ---------- */
-$fCat   = in_array($_GET['cat']   ?? '', ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD'], true) ? $_GET['cat'] : '';
-$fMode  = in_array($_GET['mode']  ?? '', ['AUTO', 'HOLDING', 'HUMAN'], true) ? $_GET['mode'] : '';
-$fState = in_array($_GET['state'] ?? '', ['OPEN', 'DONE', 'FAILED'], true) ? $_GET['state'] : '';
+$fCat   = in_array($_GET['cat']   ?? '', ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD', 'SPAM', 'OTHER'], true) ? $_GET['cat'] : '';
+$fState = in_array($_GET['state'] ?? '', ['OPEN', 'REPLIED', 'FAILED', 'HANDLED', 'NONE'], true) ? $_GET['state'] : '';
 $fBrand = (int)($_GET['brand'] ?? 0);
 $fDays  = max(1, min(365, (int)($_GET['days'] ?? 30)));
 $fQ     = trim((string)($_GET['q'] ?? ''));
 
-$where = ["t.is_demo = 0", "t.created_at >= (NOW() - INTERVAL ? DAY)"];
-$args  = [$fDays];
-if ($unit)   { $where[] = "(t.sbu_id IS NULL OR t.sbu_id = ?)"; $args[] = $unit; }
-if ($fCat)   { $where[] = "t.category = ?";                     $args[] = $fCat; }
-if ($fMode)  { $where[] = "t.mode = ?";                         $args[] = $fMode; }
-if ($fBrand) { $where[] = "t.brand_id = ?";                     $args[] = $fBrand; }
-if ($fState === 'OPEN')   $where[] = "t.status <> 'DONE' AND t.post_error = ''";
-if ($fState === 'DONE')   $where[] = "t.status = 'DONE'";
-if ($fState === 'FAILED') $where[] = "t.post_error <> ''";
+$where = [
+    "m.platform = 'FACEBOOK'",
+    "m.is_demo = 0",
+    "m.is_seeded = 0",
+    "m.said_at >= (NOW() - INTERVAL ? DAY)",
+    // Our own Pages' posts only -- the same structural scope the agent
+    // itself obeys (bridge provenance, or a link to an owned post).
+    "(m.source_kind = 'MKT_BRIDGE'
+       OR EXISTS (SELECT 1 FROM sl_content ct2
+                    JOIN sl_channel oc ON oc.id = ct2.channel_id
+                                      AND oc.platform = 'FACEBOOK' AND oc.access = 'OWNED'
+                   WHERE ct2.id = m.on_content))",
+];
+$args = [$fDays];
+if ($unit)   { $where[] = "(COALESCE(t.sbu_id, m.sbu_id) IS NULL OR COALESCE(t.sbu_id, m.sbu_id) = ?)"; $args[] = $unit; }
+if ($fCat)   { $where[] = "COALESCE(t.category, m.tag) = ?"; $args[] = $fCat; }
+if ($fBrand) { $where[] = "m.brand_id = ?";                  $args[] = $fBrand; }
+if ($fState === 'OPEN')    $where[] = "t.id IS NOT NULL AND t.status <> 'DONE' AND t.post_error = ''";
+if ($fState === 'REPLIED') $where[] = "t.posted_reply_id <> ''";
+if ($fState === 'FAILED')  $where[] = "t.post_error <> ''";
+if ($fState === 'HANDLED') $where[] = "(m.handled = 1 OR t.status = 'DONE')";
+if ($fState === 'NONE')    $where[] = "t.id IS NULL AND m.handled = 0";
 if ($fQ !== '') { $where[] = "(m.body LIKE ? OR m.author LIKE ?)"; $args[] = "%$fQ%"; $args[] = "%$fQ%"; }
 
 $w = implode(' AND ', $where);
 
 $rows = Db::rows(
-    "SELECT t.id, t.category, t.risk, t.mode, t.status, t.draft, t.draft_lang, t.engine_code,
-            t.posted_reply_id, t.posted_at, t.post_error, t.created_at, t.brand_id,
-            m.author, m.body, m.said_at, m.url, m.sentiment,
-            b.name AS brand_name
-       FROM sl_reply_task t
-       JOIN sl_mention m ON m.id = t.mention_id
-       LEFT JOIN sl_brand b ON b.id = t.brand_id
+    "SELECT m.id AS mention_id, m.author, m.body, m.said_at, m.url, m.sentiment,
+            m.tag, m.handled, m.brand_id, b.name AS brand_name,
+            t.id AS task_id, t.category, t.risk, t.mode, t.status, t.draft, t.draft_lang,
+            t.engine_code, t.posted_reply_id, t.posted_at, t.post_error, t.assigned_to
+       FROM sl_mention m
+       JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                         AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+       LEFT JOIN sl_brand b ON b.id = m.brand_id
+       LEFT JOIN sl_reply_task t ON t.mention_id = m.id
       WHERE $w
-      ORDER BY COALESCE(t.posted_at, t.created_at) DESC
-      LIMIT 200", $args);
+      ORDER BY m.said_at DESC
+      LIMIT 300", $args);
 
 /* ---------- the numbers over the same window and unit ---------- */
 $sArgs = [$fDays];
 $sUnit = '';
-if ($unit) { $sUnit = " AND (t.sbu_id IS NULL OR t.sbu_id = ?)"; $sArgs[] = $unit; }
+if ($unit) { $sUnit = " AND (COALESCE(t.sbu_id, m.sbu_id) IS NULL OR COALESCE(t.sbu_id, m.sbu_id) = ?)"; $sArgs[] = $unit; }
 $stat = Db::row(
-    "SELECT SUM(t.mode='AUTO' AND t.status='DONE')          AS auto_done,
-            SUM(t.mode='HOLDING' AND t.status<>'DONE')      AS holding_open,
-            SUM(t.mode='HUMAN'   AND t.status<>'DONE' AND t.post_error='') AS human_open,
-            SUM(t.post_error<>'')                           AS failed,
-            MAX(t.posted_at)                                AS last_posted
-       FROM sl_reply_task t
-      WHERE t.is_demo = 0 AND t.created_at >= (NOW() - INTERVAL ? DAY)$sUnit", $sArgs) ?? [];
+    "SELECT COUNT(*)                                                       AS comments,
+            SUM(t.posted_reply_id <> '' AND t.mode = 'AUTO')               AS auto_done,
+            SUM(t.mode = 'HOLDING' AND t.status <> 'DONE')                 AS holding_open,
+            SUM(t.id IS NOT NULL AND t.status <> 'DONE' AND t.post_error = '' AND t.mode <> 'HOLDING') AS human_open,
+            SUM(COALESCE(t.post_error, '') <> '')                          AS failed,
+            SUM(m.handled = 1 AND t.id IS NULL)                            AS handled_elsewhere,
+            MAX(t.posted_at)                                               AS last_posted
+       FROM sl_mention m
+       JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                         AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+       LEFT JOIN sl_reply_task t ON t.mention_id = m.id
+      WHERE m.platform = 'FACEBOOK' AND m.is_demo = 0 AND m.is_seeded = 0
+        AND m.said_at >= (NOW() - INTERVAL ? DAY)$sUnit", $sArgs) ?? [];
 
 /* ---------- agent health ---------- */
 $autopost = ReplyAgent::enabled();
@@ -93,13 +115,22 @@ $ownBrands = Db::rows(
        JOIN sl_channel c ON c.brand_id = b.id AND c.platform='FACEBOOK' AND c.access='OWNED'
       ORDER BY b.name");
 
-$modePill = static function (array $r): string {
-    if ($r['post_error'] !== '') return '<span class="pill pill--neg">failed</span>';
-    return match ((string)$r['mode']) {
-        'AUTO'    => '<span class="pill pill--pos">auto replied</span>',
-        'HOLDING' => '<span class="pill pill--neu">holding sent</span>',
-        default   => '<span class="pill">awaiting person</span>',
-    };
+/* What became of one comment, as a pill. */
+$outcome = static function (array $r): string {
+    if ($r['task_id'] !== null) {
+        if ((string)$r['post_error'] !== '' && (string)$r['posted_reply_id'] === '') {
+            return '<span class="pill pill--neg">failed</span>';
+        }
+        if ((string)$r['mode'] === 'AUTO')    return '<span class="pill pill--pos">auto replied</span>';
+        if ((string)$r['status'] === 'DONE' && (string)$r['posted_reply_id'] !== '') {
+            return '<span class="pill pill--pos">replied by person</span>';
+        }
+        if ((string)$r['mode'] === 'HOLDING') return '<span class="pill pill--neu">holding sent</span>';
+        if ((string)$r['status'] === 'DONE')  return '<span class="pill">handled</span>';
+        return '<span class="pill">awaiting person</span>';
+    }
+    if ((int)$r['handled'] === 1) return '<span class="pill">handled</span>';
+    return '<span class="pill pill--low">no action</span>';
 };
 
 shell_head('Comment agent', 'agent.php', ['Action']);
@@ -107,21 +138,21 @@ shell_head('Comment agent', 'agent.php', ['Action']);
 
 <h1>Comment agent</h1>
 <p class="lede">
-  Every public comment on our own Facebook Pages, and what the agent did about it. Safe
-  questions and praise are answered in full; complaints and buyers get the holding line and a
-  person follows up from the <a href="reply.php">Reply queue</a>.
+  Every public comment on our own Facebook Pages' posts, and what became of it: the agent's
+  reply, a person's submitted reply, the holding line, or already handled by the team. What
+  still needs words goes through the <a href="reply.php">Reply queue</a>.
 </p>
 
 <div class="grid g4">
   <?php
-  kpi('Replied in full', num($stat['auto_done'] ?? 0), '',
-      'posted by the agent, closed');
+  kpi('Comments seen', num($stat['comments'] ?? 0), '',
+      'on our own posts, last ' . $fDays . ' days');
+  kpi('Replied', num((int)($stat['auto_done'] ?? 0)), '',
+      'posted by the agent in full');
   kpi('Holding line sent', num($stat['holding_open'] ?? 0), '',
       'acknowledged publicly, a person owes the real answer');
-  kpi('Waiting on a person', num($stat['human_open'] ?? 0), '',
-      'drafts and failures in the Reply queue');
-  kpi('Could not post', num($stat['failed'] ?? 0), '',
-      'comment deleted or no access — reply by hand');
+  kpi('Handled elsewhere', num($stat['handled_elsewhere'] ?? 0), '',
+      'dealt with by the team before the agent existed');
   ?>
 </div>
 
@@ -168,21 +199,18 @@ shell_head('Comment agent', 'agent.php', ['Action']);
       </select>
       <select name="cat" style="width:auto" data-autosubmit>
         <option value="">All types</option>
-        <?php foreach (['QUESTION' => 'Questions', 'PRAISE' => 'Praise', 'COMPLAINT' => 'Complaints', 'LEAD' => 'Buyers'] as $v => $t): ?>
+        <?php foreach (['QUESTION' => 'Questions', 'PRAISE' => 'Praise', 'COMPLAINT' => 'Complaints',
+                        'LEAD' => 'Buyers', 'SPAM' => 'Spam', 'OTHER' => 'Other'] as $v => $t): ?>
           <option value="<?= $v ?>"<?= $fCat === $v ? ' selected' : '' ?>><?= $t ?></option>
         <?php endforeach; ?>
       </select>
-      <select name="mode" style="width:auto" data-autosubmit>
-        <option value="">Any outcome</option>
-        <option value="AUTO"<?= $fMode === 'AUTO' ? ' selected' : '' ?>>Auto replied</option>
-        <option value="HOLDING"<?= $fMode === 'HOLDING' ? ' selected' : '' ?>>Holding sent</option>
-        <option value="HUMAN"<?= $fMode === 'HUMAN' ? ' selected' : '' ?>>Awaiting person</option>
-      </select>
       <select name="state" style="width:auto" data-autosubmit>
-        <option value="">Any state</option>
-        <option value="OPEN"<?= $fState === 'OPEN' ? ' selected' : '' ?>>Open</option>
-        <option value="DONE"<?= $fState === 'DONE' ? ' selected' : '' ?>>Done</option>
+        <option value="">Any outcome</option>
+        <option value="REPLIED"<?= $fState === 'REPLIED' ? ' selected' : '' ?>>Replied</option>
+        <option value="OPEN"<?= $fState === 'OPEN' ? ' selected' : '' ?>>Waiting on a person</option>
+        <option value="HANDLED"<?= $fState === 'HANDLED' ? ' selected' : '' ?>>Handled</option>
         <option value="FAILED"<?= $fState === 'FAILED' ? ' selected' : '' ?>>Failed</option>
+        <option value="NONE"<?= $fState === 'NONE' ? ' selected' : '' ?>>No action</option>
       </select>
       <select name="days" style="width:auto" data-autosubmit>
         <?php foreach ([7, 30, 90] as $d): ?>
@@ -200,7 +228,7 @@ shell_head('Comment agent', 'agent.php', ['Action']);
     <?php else: ?>
     <table class="tbl">
       <thead><tr>
-        <th>Comment</th><th>Page</th><th>Type</th><th>The agent</th><th style="width:90px">When</th>
+        <th>Comment</th><th>Page</th><th>Type</th><th>The reply</th><th style="width:90px">When</th>
       </tr></thead>
       <tbody>
       <?php foreach ($rows as $r): ?>
@@ -215,28 +243,40 @@ shell_head('Comment agent', 'agent.php', ['Action']);
           </td>
           <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
           <td>
-            <span class="pill"><?= e((string)$r['category']) ?></span>
-            <?= riskPill((string)$r['risk']) ?>
+            <span class="pill"><?= e((string)($r['category'] ?: $r['tag'] ?: '—')) ?></span>
+            <?php if ($r['task_id'] !== null): ?><?= riskPill((string)$r['risk']) ?><?php endif; ?>
           </td>
           <td style="max-width:280px">
-            <?= $modePill($r) ?>
-            <?php if ($r['post_error'] !== ''): ?>
+            <?= $outcome($r) ?>
+            <?php if ($r['task_id'] === null): ?>
+              <div class="muted" style="font-size:11.5px">
+                <?= (int)$r['handled'] === 1
+                    ? 'dealt with by the team in the marketing app'
+                    : 'the agent leaves spam and small talk alone' ?>
+              </div>
+            <?php elseif ((string)$r['post_error'] !== '' && (string)$r['posted_reply_id'] === ''): ?>
               <div class="muted" style="font-size:11.5px"><?= e(mb_substr((string)$r['post_error'], 0, 90)) ?></div>
-            <?php elseif ((string)$r['mode'] === 'AUTO'): ?>
+            <?php elseif ((string)$r['posted_reply_id'] !== '' && (string)$r['draft'] !== ''): ?>
               <div class="muted" style="font-size:11.5px">“<?= e(mb_substr((string)$r['draft'], 0, 90)) ?>”</div>
-            <?php elseif ((string)$r['mode'] === 'HOLDING'): ?>
-              <div class="muted" style="font-size:11.5px">held: “<?= e(mb_substr((string)ReplyAgent::holdingText((string)$r['draft_lang']), 0, 60)) ?>…”
-                — <a href="reply.php?id=<?= (int)$r['id'] ?>">write the real answer</a></div>
+              <?php if ((string)$r['mode'] === 'HOLDING' && (string)$r['status'] !== 'DONE'): ?>
+                <div style="font-size:11px"><a href="reply.php?id=<?= (int)$r['task_id'] ?>">write the real answer</a></div>
+              <?php endif; ?>
+            <?php elseif ((string)$r['mode'] === 'HOLDING' && (string)$r['status'] !== 'DONE'): ?>
+              <div class="muted" style="font-size:11.5px">held: “<?= e(mb_substr(ReplyAgent::holdingText((string)$r['draft_lang']), 0, 60)) ?>…”
+                — <a href="reply.php?id=<?= (int)$r['task_id'] ?>">write the real answer</a></div>
             <?php else: ?>
-              <div class="muted" style="font-size:11.5px"><a href="reply.php?id=<?= (int)$r['id'] ?>">open in the Reply queue</a></div>
+              <div class="muted" style="font-size:11.5px"><a href="reply.php?id=<?= (int)$r['task_id'] ?>">open in the Reply queue</a></div>
             <?php endif; ?>
             <?php if (!empty($r['engine_code']) && $r['engine_code'] !== 'none'): ?>
               <span class="muted" style="font-size:10.5px">drafted by <?= e((string)$r['engine_code']) ?></span>
             <?php endif; ?>
+            <?php if (!empty($r['posted_reply_id']) && !empty($r['assigned_to']) && $r['assigned_to'] !== 'reply-agent'): ?>
+              <span class="muted" style="font-size:10.5px">posted by <?= e((string)$r['assigned_to']) ?></span>
+            <?php endif; ?>
           </td>
           <td class="muted" style="font-size:11.5px">
             <?= $r['posted_at'] ? e(date('M j, g:i A', strtotime((string)$r['posted_at'])))
-                : e(date('M j, g:i A', strtotime((string)$r['created_at']))) ?>
+                : e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?>
           </td>
         </tr>
       <?php endforeach; ?>
@@ -290,9 +330,11 @@ shell_head('Comment agent', 'agent.php', ['Action']);
       <ul class="rail">
         <li>Questions and praise: answered in full only when the engine judges it safe under the
             <a href="reply.php">Reply guardrails</a>.</li>
-        <li>Complaints and buyers: never answered in substance — holding line, alarm, human.</li>
+        <li>Complaints and buyers: never answered in substance by the machine — holding line,
+            alarm, then a person writes and <strong>submits</strong> the real reply.</li>
         <li>Spam and the rest: left alone.</li>
-        <li>One reply per comment, ever; our own Pages' posts only.</li>
+        <li>One reply per comment, ever; our own Pages' posts only. Before posting, the agent
+            asks Facebook whether the Page already answered.</li>
       </ul>
     </div>
   </div>

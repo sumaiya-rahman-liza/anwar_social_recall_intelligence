@@ -812,8 +812,18 @@ final class Insights
                   LEFT JOIN sl_mention m   ON m.id = t.mention_id
                   LEFT JOIN sl_community c ON c.id = m.community_id
                   LEFT JOIN sl_brand b     ON b.id = t.brand_id
-                 WHERE t.status = ?";
-        $args = [$status];
+                 WHERE ";
+        // OPEN = everything not finished. The approval step was retired
+        // (a reply is written and submitted by the same person), but
+        // rows that were parked NEEDS_APPROVAL before that must keep
+        // appearing rather than vanish into a tab that no longer exists.
+        $args = [];
+        if ($status === 'OPEN') {
+            $sql .= "t.status <> 'DONE'";
+        } else {
+            $sql .= "t.status = ?";
+            $args[] = $status;
+        }
         if ($sbuScope) {
             $sql .= ' AND (t.sbu_id IS NULL OR t.sbu_id IN (' . implode(',', array_map('intval', $sbuScope)) . '))';
         }
