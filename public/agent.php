@@ -2,14 +2,22 @@
 declare(strict_types=1);
 
 /*
- * The comment agent, on one screen.
+ * The comment agent -- one screen for the whole conversation.
  *
- * The ledger is COMMENT-driven, not task-driven: every public comment
- * on our own Pages' posts appears here, whatever became of it -- the
- * agent's reply, the human's submitted reply, the holding line, a
- * failure, "handled" by the team in the marketing app, or nothing at
- * all (spam is left alone on purpose). The Reply screen stays the
- * place a person WRITES; this is the place a person CHECKS.
+ * Every public comment on our own Pages' posts is a card with a
+ * traffic light:
+ *
+ *   RED    nobody has answered the commenter yet -- act now
+ *   AMBER  the holding line went out; the real answer is still owed
+ *   GREEN  replied (by the agent or by a person) or handled
+ *   GREY   spam and small talk, left alone on purpose
+ *
+ * A card opens into everything about that comment: the full text, the
+ * intent and HOW the system writes for that intent, the reply that
+ * went out and who wrote it -- and for open cards, the composer
+ * itself: edit the engine's draft, save it, or Submit, which posts to
+ * Facebook as the Page. The old Reply screen folded into this one;
+ * reply.php now just redirects here.
  */
 
 require __DIR__ . '/../app/bootstrap.php';
@@ -20,8 +28,91 @@ $unit = Unit::id();
 $arms = BrandRegistry::arms($unit);
 $bn = static fn($id, $name) => $arms[(int)$id] ?? (string)$name;
 
-/* ---------- filters, all GET so a view is a shareable URL ---------- */
+$msg = ''; $tone = 'good';
+$openTask = (int)($_GET['open'] ?? 0);
+
+/* ============================================================
+   ACTIONS · the composer posts back to this page
+   ============================================================ */
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!Auth::checkToken($_POST['_t'] ?? null)) {
+        $msg = 'That form had gone stale. Nothing was saved.'; $tone = 'bad';
+    } else {
+        $id = (int)($_POST['id'] ?? 0);
+        $do = (string)($_POST['do'] ?? '');
+        $openTask = $id;
+
+        if ($id && $do === 'save') {
+            Db::run("UPDATE sl_reply_task SET draft = ?, draft_lang = ? WHERE id = ?",
+                [(string)($_POST['draft'] ?? ''), (string)($_POST['lang'] ?? 'Bangla'), $id]);
+            $msg = 'Draft saved. Nothing is posted until you press Submit.';
+        } elseif ($id && $do === 'complete') {
+            Db::run("UPDATE sl_reply_task SET status='DONE', done_at=NOW() WHERE id = ?", [$id]);
+            $msg = 'Marked as handled.';
+        } elseif ($id && $do === 'submit') {
+            // Submit = post this reply to Facebook as the Page, now.
+            // No approval step: the person writing the words is the
+            // person sending them. The guardrails are the review.
+            $draft = trim((string)($_POST['draft'] ?? ''));
+            $lang  = (string)($_POST['lang'] ?? 'Bangla');
+            Db::run("UPDATE sl_reply_task SET draft = ?, draft_lang = ? WHERE id = ?",
+                [$draft, $lang, $id]);
+
+            $row = Db::row(
+                "SELECT t.id AS task_id, m.ext_id, m.url,
+                        ch.external_id AS page_id, ch.handle AS page_name
+                   FROM sl_reply_task t
+                   JOIN sl_mention m  ON m.id = t.mention_id
+                   JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                                     AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+                  WHERE t.id = ?", [$id]);
+
+            if ($draft === '') {
+                $msg = 'Write the reply first — Submit sends exactly what is in the box.'; $tone = 'bad';
+            } elseif (!$row) {
+                $msg = 'This task has no Facebook comment behind it, so there is nowhere to post. '
+                     . 'Reply from the permalink and mark it handled.'; $tone = 'bad';
+            } else {
+                $ids   = ReplyAgent::commentCandidates($row);
+                $token = ReplyAgent::pageToken(ReplyAgent::pageIdFor($row),
+                    (string)$row['page_id'], (string)$row['page_name']);
+                if (!$ids) {
+                    $msg = 'The collected permalink carries no comment id, so the portal cannot aim '
+                         . 'the reply. Open the live comment, reply there, and mark this handled.'; $tone = 'bad';
+                } elseif ($token === null) {
+                    $msg = 'No Page token for ' . e((string)$row['page_name'])
+                         . '. Save one with bin/reply-agent.php --set-token, then Submit again.'; $tone = 'bad';
+                } else {
+                    $r = ['ok' => false, 'id' => '', 'error' => 'no id tried'];
+                    foreach ($ids as $cid) {
+                        $r = ReplyAgent::postReply($cid, $draft, $token);
+                        if ($r['ok']) break;
+                    }
+                    if ($r['ok']) {
+                        Db::run("UPDATE sl_reply_task
+                                    SET status='DONE', done_at=NOW(), posted_reply_id = ?,
+                                        posted_at=NOW(), post_error='', assigned_to = ?
+                                  WHERE id = ?",
+                            [$r['id'], mb_substr((string)(Auth::user()['full_name'] ?? 'portal'), 0, 120), $id]);
+                        $msg = 'Posted to Facebook as ' . e((string)$row['page_name']) . '. The card is green now.';
+                        $openTask = 0;
+                    } else {
+                        Db::run("UPDATE sl_reply_task SET post_error = ? WHERE id = ?",
+                            [mb_substr($r['error'], 0, 500), $id]);
+                        $msg = 'Facebook refused it: ' . e($r['error'])
+                             . ' — the draft is saved; reply from the permalink if this persists.'; $tone = 'bad';
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ============================================================
+   FILTERS · all GET, so a view is a shareable URL
+   ============================================================ */
 $fCat   = in_array($_GET['cat']   ?? '', ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD', 'SPAM', 'OTHER'], true) ? $_GET['cat'] : '';
+$fLight = in_array($_GET['light'] ?? '', ['RED', 'AMBER', 'GREEN', 'GREY'], true) ? $_GET['light'] : '';
 $fBrand = (int)($_GET['brand'] ?? 0);
 $fDays  = max(1, min(365, (int)($_GET['days'] ?? 30)));
 $fQ     = trim((string)($_GET['q'] ?? ''));
@@ -31,8 +122,6 @@ $where = [
     "m.is_demo = 0",
     "m.is_seeded = 0",
     "m.said_at >= (NOW() - INTERVAL ? DAY)",
-    // Our own Pages' posts only -- the same structural scope the agent
-    // itself obeys (bridge provenance, or a link to an owned post).
     "(m.source_kind = 'MKT_BRIDGE'
        OR EXISTS (SELECT 1 FROM sl_content ct2
                     JOIN sl_channel oc ON oc.id = ct2.channel_id
@@ -45,8 +134,6 @@ if ($fCat)   { $where[] = "COALESCE(t.category, m.tag) = ?"; $args[] = $fCat; }
 if ($fBrand) { $where[] = "m.brand_id = ?";                  $args[] = $fBrand; }
 if ($fQ !== '') { $where[] = "(m.body LIKE ? OR m.author LIKE ?)"; $args[] = "%$fQ%"; $args[] = "%$fQ%"; }
 
-$w = implode(' AND ', $where);
-
 $rows = Db::rows(
     "SELECT m.id AS mention_id, m.author, m.body, m.said_at, m.url, m.sentiment,
             m.tag, m.handled, m.brand_id, b.name AS brand_name,
@@ -57,30 +144,40 @@ $rows = Db::rows(
                          AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
        LEFT JOIN sl_brand b ON b.id = m.brand_id
        LEFT JOIN sl_reply_task t ON t.mention_id = m.id
-      WHERE $w
+      WHERE " . implode(' AND ', $where) . "
       ORDER BY m.said_at DESC
       LIMIT 300", $args);
 
-/* ---------- the numbers over the same window and unit ---------- */
-$sArgs = [$fDays];
-$sUnit = '';
-if ($unit) { $sUnit = " AND (COALESCE(t.sbu_id, m.sbu_id) IS NULL OR COALESCE(t.sbu_id, m.sbu_id) = ?)"; $sArgs[] = $unit; }
-$stat = Db::row(
-    "SELECT COUNT(*)                                                       AS comments,
-            SUM(t.posted_reply_id <> '' AND t.mode = 'AUTO')               AS auto_done,
-            SUM(t.mode = 'HOLDING' AND t.status <> 'DONE')                 AS holding_open,
-            SUM(t.id IS NOT NULL AND t.status <> 'DONE' AND t.post_error = '' AND t.mode <> 'HOLDING') AS human_open,
-            SUM(COALESCE(t.post_error, '') <> '')                          AS failed,
-            SUM(m.handled = 1 AND t.id IS NULL)                            AS handled_elsewhere,
-            MAX(t.posted_at)                                               AS last_posted
-       FROM sl_mention m
-       JOIN sl_channel ch ON ch.brand_id = m.brand_id
-                         AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
-       LEFT JOIN sl_reply_task t ON t.mention_id = m.id
-      WHERE m.platform = 'FACEBOOK' AND m.is_demo = 0 AND m.is_seeded = 0
-        AND m.said_at >= (NOW() - INTERVAL ? DAY)$sUnit", $sArgs) ?? [];
+/* ============================================================
+   THE LIGHT · one verdict per comment
+   ============================================================ */
+$lightOf = static function (array $r): string {
+    if ($r['task_id'] !== null) {
+        if ((string)$r['status'] !== 'DONE') {
+            return (string)$r['mode'] === 'HOLDING' ? 'AMBER' : 'RED';
+        }
+        return 'GREEN';                       // answered or marked handled
+    }
+    if ((int)$r['handled'] === 1) return 'GREEN';  // the team dealt with it elsewhere
+    if (in_array((string)$r['tag'], ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD'], true)) {
+        return 'GREY';                        // actionable, but out of the agent's window
+    }
+    return 'GREY';                            // spam, small talk
+};
 
-/* ---------- agent health ---------- */
+$groups = ['RED' => [], 'AMBER' => [], 'GREEN' => [], 'GREY' => []];
+foreach ($rows as $r) $groups[$lightOf($r)][] = $r;
+
+// RED and AMBER: the oldest unanswered person has waited longest -- first.
+$byRiskThenAge = static fn($a, $b) =>
+    [array_search((string)$a['risk'], ['HIGH', 'MEDIUM', 'LOW'], true), (string)$a['said_at']]
+    <=> [array_search((string)$b['risk'], ['HIGH', 'MEDIUM', 'LOW'], true), (string)$b['said_at']];
+usort($groups['RED'], $byRiskThenAge);
+usort($groups['AMBER'], $byRiskThenAge);
+
+/* ============================================================
+   HEALTH · the agent itself
+   ============================================================ */
 $autopost = ReplyAgent::enabled();
 $engines = array_values(array_filter(AiEngine::active(),
     static fn($e) => (string)$e['kind'] !== 'SERPAPI'));
@@ -92,15 +189,15 @@ $tokenOk = 0;
 foreach ($pages as $p) {
     if (ReplyAgent::pageToken((string)$p['external_id'], (string)$p['handle']) !== null) $tokenOk++;
 }
+$lastPosted = Db::one("SELECT MAX(posted_at) FROM sl_reply_task WHERE is_demo=0"
+    . ($unit ? " AND (sbu_id IS NULL OR sbu_id = " . (int)$unit . ")" : ""));
 
-/* ---------- who hears about held comments ---------- */
 $recipients = array_values(array_filter(array_map('trim', explode(',', Env::get('REPORT_TO', '')))));
 $mailOk = Mailer::configured();
 $alerts = Db::rows(
-    "SELECT a.*, b.name AS brand_name FROM sl_alert a
-       LEFT JOIN sl_brand b ON b.id = a.brand_id
+    "SELECT a.* FROM sl_alert a
       WHERE a.kind = 'REPLY_NEEDED'" . ($unit ? " AND (a.sbu_id IS NULL OR a.sbu_id = ?)" : "") . "
-      ORDER BY a.fired_at DESC LIMIT 12", $unit ? [$unit] : []);
+      ORDER BY a.fired_at DESC LIMIT 10", $unit ? [$unit] : []);
 $unacked = 0;
 foreach ($alerts as $a) if (empty($a['acked_at'])) $unacked++;
 
@@ -109,42 +206,130 @@ $ownBrands = Db::rows(
        JOIN sl_channel c ON c.brand_id = b.id AND c.platform='FACEBOOK' AND c.access='OWNED'
       ORDER BY b.name");
 
-/* Three ledgers, not one. What needs a person is work; what was
-   replied is record; the rest is context. Mixing them made replied
-   comments read as "still my handling", which they are not. */
-$needsTouch = []; $replied = []; $rest = [];
-foreach ($rows as $r) {
-    if ($r['task_id'] !== null && (string)$r['status'] !== 'DONE') {
-        $needsTouch[] = $r;
-    } elseif ((string)($r['posted_reply_id'] ?? '') !== '') {
-        $replied[] = $r;
-    } else {
-        $rest[] = $r;
-    }
-}
+/* ============================================================
+   RENDERING HELPERS
+   ============================================================ */
+$COLOR = ['RED' => '#dc2626', 'AMBER' => '#d97706', 'GREEN' => '#16a34a', 'GREY' => '#9ca3af'];
+$LABEL = ['RED' => 'Not replied — act now', 'AMBER' => 'Holding sent — answer owed',
+          'GREEN' => 'Replied / handled', 'GREY' => 'No action needed'];
 
-/* One comment cell, same everywhere: the whole block opens Facebook. */
-$commentCell = static function (array $r): string {
-    $inner = '<strong>' . e((string)($r['author'] ?: 'No name')) . '</strong>'
-           . '<div class="muted" style="font-size:12px">' . e(mb_substr((string)$r['body'], 0, 90)) . '</div>';
-    if (empty($r['url'])) return $inner;
-    return '<a href="' . e((string)$r['url']) . '" target="_blank" rel="noopener" '
-         . 'style="color:inherit;text-decoration:none;display:block" title="Open this comment on Facebook">'
-         . $inner . '<span style="font-size:11px;color:var(--accent, #0b4ea2)">open on Facebook ↗</span></a>';
-};
+$dot = static fn(string $l): string =>
+    '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;flex:none;'
+    . 'background:' . $COLOR[$l] . '" title="' . e($LABEL[$l]) . '"></span>';
 
-/* Who answered: the agent by name of engine, or the person by name. */
+/* How the system writes, by intent -- shown on every card and in the
+   legend, so the behaviour is never a mystery. */
+$intentHow = [
+    'QUESTION'  => 'Answered in full by the agent only when the engine judges it safe under the guardrails — no price, no stock, no spec it was not given. Otherwise: holding line, then a person.',
+    'PRAISE'    => 'A warm, individual thank-you, written in the commenter\'s own language, posted automatically.',
+    'COMPLAINT' => 'Never answered in substance by the machine. Holding line, alarm to the team, and a person writes and submits the real reply.',
+    'LEAD'      => 'A buyer. No rate is ever quoted in a public thread — the agent acknowledges, and a person routes them to the dealer answer.',
+    'SPAM'      => 'Left alone on purpose. Replying to spam feeds it.',
+    'OTHER'     => 'Small talk. Nothing is owed.',
+];
+
 $repliedBy = static function (array $r): string {
     if ((string)$r['assigned_to'] === 'reply-agent') {
         $e = (string)($r['engine_code'] ?? '');
-        return '<span class="pill pill--pos">the agent</span>'
-             . ($e !== '' && $e !== 'none'
-                ? ' <span class="muted" style="font-size:10.5px">' . e($e) . '</span>' : '');
+        return 'the agent' . ($e !== '' && $e !== 'none' ? ', drafted by ' . e($e) : '');
     }
-    if ((string)$r['assigned_to'] === 'already-answered') {
-        return '<span class="pill">the Page</span> <span class="muted" style="font-size:10.5px">before the agent existed</span>';
-    }
-    return '<span class="pill pill--pos">' . e((string)($r['assigned_to'] ?: 'a person')) . '</span>';
+    if ((string)$r['assigned_to'] === 'already-answered') return 'the Page, before the agent existed';
+    if ((string)$r['assigned_to'] !== '') return e((string)$r['assigned_to']) . ', through this portal';
+    return 'a person';
+};
+
+/* One comment card. Everything about the comment lives inside it. */
+$card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn, $intentHow, $repliedBy, $openTask): void {
+    $intent = (string)($r['category'] ?: $r['tag'] ?: 'OTHER');
+    $isOpen = $r['task_id'] !== null && (int)$r['task_id'] === $openTask;
+    ?>
+    <details class="post" <?= $isOpen ? 'open' : '' ?> id="task-<?= (int)($r['task_id'] ?? 0) ?>"
+             style="margin:0 0 8px;border-left:3px solid <?= $COLOR[$light] ?>;padding:10px 12px">
+      <summary style="cursor:pointer;display:flex;gap:9px;align-items:center;list-style:none">
+        <?= $dot($light) ?>
+        <span style="min-width:0;flex:1">
+          <strong style="font-size:12.5px"><?= e((string)($r['author'] ?: 'No name')) ?></strong>
+          <span class="muted" style="font-size:12px"> — <?= e(mb_substr((string)$r['body'], 0, 72)) ?></span>
+        </span>
+        <span class="pill"><?= e($intent) ?></span>
+        <?php if ($r['task_id'] !== null): ?><?= riskPill((string)$r['risk']) ?><?php endif; ?>
+        <span class="muted" style="font-size:11px;flex:none"><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?>
+          · <?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></span>
+      </summary>
+
+      <div style="margin:10px 0 0;padding-left:18px">
+        <p class="post__body" style="margin:0"><?= e((string)$r['body']) ?></p>
+        <?php if (!empty($r['url'])): ?>
+          <p style="margin:5px 0 0;font-size:11.5px"><a href="<?= e((string)$r['url']) ?>" target="_blank"
+             rel="noopener">Open this comment on Facebook ↗</a></p>
+        <?php endif; ?>
+
+        <p class="muted" style="font-size:11.5px;margin:9px 0 0">
+          <strong><?= e($intent) ?>:</strong> <?= e($intentHow[$intent] ?? $intentHow['OTHER']) ?>
+        </p>
+
+        <?php if ($light === 'GREEN'): ?>
+          <div style="margin:9px 0 0;padding:8px 10px;background:rgba(22,163,74,.07);border-radius:6px">
+            <?php if ((string)($r['posted_reply_id'] ?? '') !== ''): ?>
+              <div style="font-size:12.5px"><?= $r['draft'] !== null && $r['draft'] !== ''
+                  ? '“' . e((string)$r['draft']) . '”'
+                  : '<span class="muted">The reply is live on Facebook (posted before this portal kept the words).</span>' ?></div>
+              <div class="muted" style="font-size:11px;margin-top:4px">
+                Replied by <?= $repliedBy($r) ?><?= $r['posted_at'] ? ' · ' . e(date('M j, g:i A', strtotime((string)$r['posted_at']))) : '' ?>
+              </div>
+            <?php elseif ($r['task_id'] !== null): ?>
+              <div class="muted" style="font-size:12px">Marked handled in the queue — no reply was posted from here.</div>
+            <?php else: ?>
+              <div class="muted" style="font-size:12px">Dealt with by the team in the marketing app.</div>
+            <?php endif; ?>
+          </div>
+
+        <?php elseif ($light === 'GREY'): ?>
+          <p class="muted" style="font-size:12px;margin:9px 0 0">
+            <?= in_array((string)$r['tag'], ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD'], true)
+                ? 'This arrived already older than the agent\'s window, so it was never queued. Reply from the permalink if it still matters.'
+                : 'The agent leaves these alone on purpose.' ?>
+          </p>
+
+        <?php else: /* RED or AMBER: the composer lives here */ ?>
+          <?php if ($light === 'AMBER' && !empty($r['posted_at'])): ?>
+            <p class="muted" style="font-size:11.5px;margin:9px 0 0">
+              The holding line went out <?= e(date('M j, g:i A', strtotime((string)$r['posted_at']))) ?> —
+              the commenter has been acknowledged and is waiting for the real answer.
+            </p>
+          <?php elseif ((string)$r['post_error'] !== ''): ?>
+            <?php notice('<strong>Posting failed:</strong> ' . e(mb_substr((string)$r['post_error'], 0, 160))
+              . ' — nothing reached the commenter. Reply from the permalink above, then mark it handled.', 'bad'); ?>
+          <?php endif; ?>
+
+          <form method="post" style="margin:9px 0 0">
+            <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+            <input type="hidden" name="id" value="<?= (int)$r['task_id'] ?>">
+            <div class="field" style="margin:0 0 7px">
+              <textarea name="draft" rows="3" style="font-size:12.5px"
+                placeholder="Write the reply. The guardrails on the right are not advice — a careless answer about a structural product creates a warranty obligation."><?= e((string)($r['draft'] ?? '')) ?></textarea>
+            </div>
+            <?php if (!empty($r['engine_code']) && $r['engine_code'] !== 'none' && (string)($r['draft'] ?? '') !== ''): ?>
+              <p class="muted" style="font-size:10.5px;margin:0 0 7px">The text above is <?= e((string)$r['engine_code']) ?>'s
+                suggestion — unchecked. Edit it before submitting.</p>
+            <?php endif; ?>
+            <div class="toolbar" style="margin:0">
+              <select name="lang" style="width:auto">
+                <?php foreach (['Bangla', 'English', 'Banglish'] as $l): ?>
+                  <option value="<?= $l ?>"<?= ($r['draft_lang'] ?? '') === $l ? ' selected' : '' ?>><?= $l ?></option>
+                <?php endforeach; ?>
+              </select>
+              <span class="toolbar__sp"></span>
+              <button class="btn btn--ghost" name="do" value="save">Save draft</button>
+              <button class="btn btn--ghost" name="do" value="complete">Mark as handled</button>
+              <button class="btn btn--dark" name="do" value="submit"
+                      onclick="return confirm('Post this reply to Facebook as the Page?')">Submit — post to Facebook</button>
+            </div>
+          </form>
+        <?php endif; ?>
+      </div>
+    </details>
+    <?php
 };
 
 shell_head('Comment agent', 'agent.php', ['Action']);
@@ -152,58 +337,39 @@ shell_head('Comment agent', 'agent.php', ['Action']);
 
 <h1>Comment agent</h1>
 <p class="lede">
-  Every public comment on our own Facebook Pages' posts, and what became of it: the agent's
-  reply, a person's submitted reply, the holding line, or already handled by the team. What
-  still needs words goes through the <a href="reply.php">Reply queue</a>.
+  Every public comment on our own Facebook Pages, one card each, one light each:
+  <span style="color:#dc2626;font-weight:600">red</span> means nobody has answered yet,
+  <span style="color:#d97706;font-weight:600">amber</span> means the holding line went out and the
+  real answer is owed, <span style="color:#16a34a;font-weight:600">green</span> means replied — by
+  the agent or by a person — or handled. Open a red or amber card and the reply is written and
+  submitted right there.
 </p>
+
+<?php notice($msg === '' ? '' : $msg, $tone); ?>
 
 <div class="grid g4">
   <?php
-  kpi('Comments seen', num($stat['comments'] ?? 0), '',
-      'on our own posts, last ' . $fDays . ' days');
-  kpi('Replied', num((int)($stat['auto_done'] ?? 0)), '',
-      'posted by the agent in full');
-  kpi('Holding line sent', num($stat['holding_open'] ?? 0), '',
-      'acknowledged publicly, a person owes the real answer');
-  kpi('Handled elsewhere', num($stat['handled_elsewhere'] ?? 0), '',
-      'dealt with by the team before the agent existed');
+  kpi('🔴 Not replied', num(count($groups['RED'])), '', 'nobody has answered these yet');
+  kpi('🟡 Answer owed', num(count($groups['AMBER'])), '', 'holding line sent, a person finishes it');
+  kpi('🟢 Replied / handled', num(count($groups['GREEN'])), '', 'by the agent, a person, or the team');
+  kpi('Agent', $autopost ? '<span class="pill pill--pos">ON</span>' : '<span class="pill pill--neu">drafting only</span>',
+      '', $tokenOk . '/' . count($pages) . ' Page tokens · ' . count($engines) . ' engines · last posted '
+      . ($lastPosted ? date('M j, g:i A', strtotime((string)$lastPosted)) : 'never'));
   ?>
 </div>
 
-<div class="grid g4" style="margin-top:12px">
-  <div class="kpi">
-    <div class="kpi__l">Autopost</div>
-    <div class="kpi__v"><?= $autopost
-        ? '<span class="pill pill--pos">ON</span>'
-        : '<span class="pill pill--neu">OFF — drafting only</span>' ?></div>
-    <div class="kpi__n">REPLY_AGENT_AUTOPOST in the environment</div>
-  </div>
-  <div class="kpi">
-    <div class="kpi__l">Page tokens</div>
-    <div class="kpi__v"><?= (int)$tokenOk ?> / <?= count($pages) ?></div>
-    <div class="kpi__n"><?= $tokenOk === count($pages) ? 'every Page can be replied to'
-        : 'a Page without a token falls to the human queue' ?></div>
-  </div>
-  <div class="kpi">
-    <div class="kpi__l">Writing engines</div>
-    <div class="kpi__v"><?= count($engines) ?></div>
-    <div class="kpi__n"><?= $engines
-        ? e(implode(', ', array_map(static fn($e) => (string)$e['code'], $engines)))
-        : 'none awake — everything gets the holding line' ?></div>
-  </div>
-  <div class="kpi">
-    <div class="kpi__l">Last posted</div>
-    <div class="kpi__v" style="font-size:16px"><?= empty($stat['last_posted']) ? '—'
-        : e(date('M j, g:i A', strtotime((string)$stat['last_posted']))) ?></div>
-    <div class="kpi__n">runs hourly with the relay task</div>
-  </div>
-</div>
+<div class="grid g2" style="margin-top:16px;align-items:start">
 
-<div class="grid g2" style="margin-top:18px;align-items:start">
-
-  <!-- the comments -->
+  <!-- the cards -->
   <div style="min-width:0">
     <form class="toolbar" method="get" style="flex-wrap:wrap;gap:8px">
+      <select name="light" style="width:auto" data-autosubmit>
+        <option value="">All lights</option>
+        <option value="RED"<?= $fLight === 'RED' ? ' selected' : '' ?>>🔴 Not replied</option>
+        <option value="AMBER"<?= $fLight === 'AMBER' ? ' selected' : '' ?>>🟡 Answer owed</option>
+        <option value="GREEN"<?= $fLight === 'GREEN' ? ' selected' : '' ?>>🟢 Replied / handled</option>
+        <option value="GREY"<?= $fLight === 'GREY' ? ' selected' : '' ?>>⚪ No action</option>
+      </select>
       <select name="brand" style="width:auto" data-autosubmit>
         <option value="0">All Pages</option>
         <?php foreach ($ownBrands as $b): ?>
@@ -212,7 +378,7 @@ shell_head('Comment agent', 'agent.php', ['Action']);
         <?php endforeach; ?>
       </select>
       <select name="cat" style="width:auto" data-autosubmit>
-        <option value="">All types</option>
+        <option value="">All intents</option>
         <?php foreach (['QUESTION' => 'Questions', 'PRAISE' => 'Praise', 'COMPLAINT' => 'Complaints',
                         'LEAD' => 'Buyers', 'SPAM' => 'Spam', 'OTHER' => 'Other'] as $v => $t): ?>
           <option value="<?= $v ?>"<?= $fCat === $v ? ' selected' : '' ?>><?= $t ?></option>
@@ -223,173 +389,69 @@ shell_head('Comment agent', 'agent.php', ['Action']);
           <option value="<?= $d ?>"<?= $fDays === $d ? ' selected' : '' ?>>Last <?= $d ?> days</option>
         <?php endforeach; ?>
       </select>
-      <input type="search" name="q" value="<?= e($fQ) ?>" placeholder="Search text or author"
-             style="width:170px">
+      <input type="search" name="q" value="<?= e($fQ) ?>" placeholder="Search text or author" style="width:160px">
       <button class="btn btn--ghost">Filter</button>
     </form>
 
     <?php if (!$rows): ?>
-      <?php notice('<strong>Nothing matches.</strong> Widen the window or clear a filter. If the whole '
-        . 'screen is empty, the hourly run has not brought comments in yet.', 'info'); ?>
-    <?php else: ?>
-
-    <!-- 1 · what is actually yours to do -->
-    <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);margin:14px 0 8px">
-      Needs people touch · <?= count($needsTouch) ?></h3>
-    <?php if (!$needsTouch): ?>
-      <p class="muted" style="font-size:12px;margin:0 0 14px">Nothing is waiting on a person. The agent is keeping up.</p>
-    <?php else: ?>
-    <table class="tbl">
-      <thead><tr>
-        <th>Comment</th><th>Page</th><th>Type</th><th>Where it stands</th><th style="width:90px">When</th>
-      </tr></thead>
-      <tbody>
-      <?php foreach ($needsTouch as $r): ?>
-        <tr>
-          <td style="max-width:260px"><?= $commentCell($r) ?></td>
-          <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
-          <td>
-            <span class="pill"><?= e((string)($r['category'] ?: $r['tag'] ?: '—')) ?></span>
-            <?= riskPill((string)$r['risk']) ?>
-          </td>
-          <td style="max-width:280px">
-            <?php if ((string)$r['post_error'] !== '' && (string)$r['posted_reply_id'] === ''): ?>
-              <span class="pill pill--neg">posting failed</span>
-              <div class="muted" style="font-size:11.5px"><?= e(mb_substr((string)$r['post_error'], 0, 90)) ?></div>
-            <?php elseif ((string)$r['mode'] === 'HOLDING'): ?>
-              <span class="pill pill--neu">holding sent</span>
-              <div class="muted" style="font-size:11.5px">the commenter was acknowledged; the real answer is owed</div>
-            <?php else: ?>
-              <span class="pill">untouched</span>
-            <?php endif; ?>
-            <div style="font-size:11px"><a href="reply.php?id=<?= (int)$r['task_id'] ?>">write &amp; submit the reply</a></div>
-          </td>
-          <td class="muted" style="font-size:11.5px"><?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></td>
-        </tr>
-      <?php endforeach; ?>
-      </tbody>
-    </table>
+      <?php notice('<strong>No comments in this view.</strong> Widen the window or clear a filter. If the '
+        . 'whole screen is empty, the hourly run has not brought comments in yet.', 'info'); ?>
     <?php endif; ?>
 
-    <!-- 2 · the record of what was answered, by machine or person -->
-    <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);margin:20px 0 8px">
-      Replied · <?= count($replied) ?></h3>
-    <?php if (!$replied): ?>
-      <p class="muted" style="font-size:12px;margin:0 0 14px">No replies in this window yet.</p>
-    <?php else: ?>
-    <table class="tbl">
-      <thead><tr>
-        <th>Comment</th><th>Page</th><th>The reply</th><th>By</th><th style="width:90px">Posted</th>
-      </tr></thead>
-      <tbody>
-      <?php foreach ($replied as $r): ?>
-        <tr>
-          <td style="max-width:240px"><?= $commentCell($r) ?></td>
-          <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
-          <td style="max-width:260px" class="muted">
-            <?= $r['draft'] !== null && $r['draft'] !== ''
-                ? '“' . e(mb_substr((string)$r['draft'], 0, 110)) . '”'
-                : '<span style="font-size:11.5px">the reply is on Facebook (posted before this portal kept the words)</span>' ?>
-          </td>
-          <td><?= $repliedBy($r) ?></td>
-          <td class="muted" style="font-size:11.5px">
-            <?= $r['posted_at'] ? e(date('M j, g:i A', strtotime((string)$r['posted_at']))) : '—' ?>
-          </td>
-        </tr>
-      <?php endforeach; ?>
-      </tbody>
-    </table>
-    <?php endif; ?>
-
-    <!-- 3 · context: handled elsewhere, spam, small talk. Open by
-         default when it is all this unit has, so a quiet unit's page
-         never reads as "no comments". -->
-    <details style="margin-top:20px"<?= (!$needsTouch && !$replied && $rest) ? ' open' : '' ?>>
-      <summary style="cursor:pointer;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3)">
-        Handled &amp; no action · <?= count($rest) ?></summary>
-      <?php if ($rest): ?>
-      <table class="tbl" style="margin-top:8px">
-        <thead><tr>
-          <th>Comment</th><th>Page</th><th>Type</th><th>Why nothing is owed</th><th style="width:90px">When</th>
-        </tr></thead>
-        <tbody>
-        <?php foreach ($rest as $r): ?>
-          <tr>
-            <td style="max-width:260px"><?= $commentCell($r) ?></td>
-            <td><?= e($bn($r['brand_id'] ?? 0, $r['brand_name'] ?? '—')) ?></td>
-            <td><span class="pill"><?= e((string)($r['category'] ?: $r['tag'] ?: '—')) ?></span></td>
-            <td class="muted" style="font-size:11.5px">
-              <?php if ($r['task_id'] !== null): ?>
-                marked handled in the Reply queue
-              <?php elseif ((int)$r['handled'] === 1): ?>
-                dealt with by the team in the marketing app
-              <?php elseif (in_array((string)$r['tag'], ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD'], true)): ?>
-                already older than the agent's window when it arrived
-              <?php else: ?>
-                the agent leaves spam and small talk alone
-              <?php endif; ?>
-            </td>
-            <td class="muted" style="font-size:11.5px"><?= e(date('M j, g:i A', strtotime((string)$r['said_at']))) ?></td>
-          </tr>
-        <?php endforeach; ?>
-        </tbody>
-      </table>
+    <?php foreach (['RED', 'AMBER', 'GREEN'] as $light): ?>
+      <?php if (($fLight === '' || $fLight === $light) && $groups[$light]): ?>
+        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:16px 0 8px;
+                   color:<?= $COLOR[$light] ?>"><?= e($LABEL[$light]) ?> · <?= count($groups[$light]) ?></h3>
+        <?php foreach ($groups[$light] as $r) $card($r, $light); ?>
       <?php endif; ?>
-    </details>
+    <?php endforeach; ?>
+
+    <?php if (($fLight === '' || $fLight === 'GREY') && $groups['GREY']): ?>
+      <details style="margin-top:16px"<?= $fLight === 'GREY'
+          || (!$groups['RED'] && !$groups['AMBER'] && !$groups['GREEN']) ? ' open' : '' ?>>
+        <summary style="cursor:pointer;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3)">
+          ⚪ <?= e($LABEL['GREY']) ?> · <?= count($groups['GREY']) ?></summary>
+        <div style="margin-top:8px">
+          <?php foreach ($groups['GREY'] as $r) $card($r, 'GREY'); ?>
+        </div>
+      </details>
     <?php endif; ?>
   </div>
 
-  <!-- who hears about it -->
+  <!-- the rules and the people -->
   <div>
     <div class="sidebox">
+      <h3>How the system writes, by intent</h3>
+      <div class="kvs">
+        <?php foreach (['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD', 'SPAM'] as $i): ?>
+          <div style="padding:6px 0;border-bottom:1px solid var(--line, #eee)">
+            <span class="pill"><?= $i ?></span>
+            <div class="muted" style="font-size:11.5px;margin-top:3px"><?= e($intentHow[$i]) ?></div>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    </div>
+
+    <div class="sidebox">
+      <h3>Reply guardrails</h3>
+      <p class="muted" style="font-size:11.5px;margin:0 0 7px">The agent is bound by these in its
+        prompt; a person submitting is bound by them in policy.</p>
+      <ul class="rail">
+        <?php foreach (ReplyAgent::GUARDRAILS as $g): ?><li><?= e($g) ?></li><?php endforeach; ?>
+      </ul>
+    </div>
+
+    <div class="sidebox">
       <h3>Who gets notified</h3>
-      <p class="muted" style="font-size:12px;margin:0 0 8px">
-        When the agent holds a comment for a person it raises an alarm here, and emails the
-        list below if mail is configured.
-      </p>
       <div class="kvs">
         <div class="kv"><span>Portal alarms</span>
           <span><?= $unacked ?> unacknowledged — <a href="alerts.php">open Alarms</a></span></div>
         <div class="kv"><span>Email</span>
           <span><?= $mailOk ? 'configured' : 'off — set SMTP_* and REPORT_TO' ?></span></div>
-        <?php if ($recipients): ?>
-          <?php foreach ($recipients as $rc): ?>
-            <div class="kv"><span>Recipient</span><span><?= e($rc) ?></span></div>
-          <?php endforeach; ?>
-        <?php elseif ($mailOk): ?>
-          <div class="kv"><span>Recipient</span><span>none — set REPORT_TO</span></div>
-        <?php endif; ?>
-      </div>
-    </div>
-
-    <div class="sidebox">
-      <h3>Latest held comments</h3>
-      <?php if (!$alerts): ?>
-        <p class="muted" style="font-size:12px;margin:0">No REPLY_NEEDED alarms yet.</p>
-      <?php else: ?>
-        <?php foreach ($alerts as $a): ?>
-          <div style="padding:7px 0;border-bottom:1px solid var(--line, #eee)">
-            <div style="font-size:12px"><?= e((string)$a['title']) ?></div>
-            <div class="muted" style="font-size:11px">
-              <?= e(date('M j, g:i A', strtotime((string)$a['fired_at']))) ?>
-              · <?= empty($a['acked_at']) ? '<strong>unacknowledged</strong>' : 'acknowledged' ?>
-            </div>
-          </div>
+        <?php foreach ($recipients as $rc): ?>
+          <div class="kv"><span>Recipient</span><span><?= e($rc) ?></span></div>
         <?php endforeach; ?>
-      <?php endif; ?>
-    </div>
-
-    <div class="sidebox">
-      <h3>The rule the agent follows</h3>
-      <ul class="rail">
-        <li>Questions and praise: answered in full only when the engine judges it safe under the
-            <a href="reply.php">Reply guardrails</a>.</li>
-        <li>Complaints and buyers: never answered in substance by the machine — holding line,
-            alarm, then a person writes and <strong>submits</strong> the real reply.</li>
-        <li>Spam and the rest: left alone.</li>
-        <li>One reply per comment, ever; our own Pages' posts only. Before posting, the agent
-            asks Facebook whether the Page already answered.</li>
-      </ul>
+      </div>
     </div>
   </div>
 </div>

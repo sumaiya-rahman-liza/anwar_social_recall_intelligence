@@ -243,7 +243,7 @@ const SL_NAV = [
                           ['ai-audits.php', 'Audits', 'doc']],
     'Action'          => [['alerts.php', 'Alarms', 'bell'], ['opportunities.php', 'Opportunities', 'bolt'],
                           ['agent.php', 'Comment agent', 'spark'],
-                          ['reply.php', 'Reply agent', 'reply'], ['briefs.php', 'Briefs', 'brief'],
+                          ['briefs.php', 'Briefs', 'brief'],
                           ['channels.php', 'Channels', 'link'], ['setup.php', 'Setup', 'cog'],
                           ['references.php', 'References', 'doc']],
 ];
@@ -351,7 +351,7 @@ function shell_head(string $title, string $active, array $crumbs = []): void
     try {
         if (Db::installed()) {
             $counts['opportunities.php'] = (int)Db::one("SELECT COUNT(*) FROM sl_opportunity WHERE status='NEEDS_ACTION'", [], 0);
-            $counts['reply.php'] = (int)Db::one("SELECT COUNT(*) FROM sl_reply_task WHERE status<>'DONE'", [], 0);
+            $counts['agent.php'] = (int)Db::one("SELECT COUNT(*) FROM sl_reply_task WHERE status<>'DONE'", [], 0);
             $counts['alerts.php'] = AlertEngine::countOpen(Unit::id() ?: null);
         }
     } catch (Throwable) { /* a badge is never worth a 500 */ }

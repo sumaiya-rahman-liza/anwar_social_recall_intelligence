@@ -115,7 +115,7 @@ evidenceBar($f, (int)Insights::headline(array_merge($f, ['verified' => true]))['
     ], $intents)) ?>
     <p class="muted" style="font-size:11.5px;margin:10px 0 0">
       <strong>Buying intent</strong> is the one to watch — those are people asking where to
-      buy, in public, right now. <a href="reply.php">Reply agent →</a>
+      buy, in public, right now. <a href="agent.php">Comment agent →</a>
     </p>
   <?php card_close(); ?>
 </div>
