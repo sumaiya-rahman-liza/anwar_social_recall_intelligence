@@ -282,7 +282,9 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
       <summary style="cursor:pointer;display:flex;gap:9px;align-items:center;list-style:none">
         <?= $dot($light) ?>
         <span style="min-width:0;flex:1">
-          <strong style="font-size:12.5px"><?= e((string)($r['author'] ?: 'No name')) ?></strong>
+          <strong style="font-size:12.5px"
+                  title="Facebook stopped sharing most commenters' names with apps in 2018; the name shows whenever Facebook or the marketing app supplies it"
+                  ><?= e((string)($r['author'] ?: 'A customer')) ?></strong>
           <span class="muted" style="font-size:12px"> — <?= e(mb_substr((string)$r['body'], 0, 72)) ?></span>
         </span>
         <span class="pill"><?= e($intent) ?></span>
@@ -325,7 +327,7 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
             </div>
             <?php foreach ($thread as $c): ?>
               <div style="padding:4px 0;border-top:1px solid var(--line, #f3f3f3)">
-                <span style="font-size:11.5px;font-weight:600"><?= e((string)($c['by'] ?: 'Someone')) ?></span>
+                <span style="font-size:11.5px;font-weight:600"><?= e((string)($c['by'] ?: 'A customer')) ?></span>
                 <?php if (!empty($c['page'])): ?><span class="pill pill--pos" style="font-size:9.5px">the Page</span><?php endif; ?>
                 <?php if (!empty($c['hidden'])): ?><span class="pill pill--neg" style="font-size:9.5px"
                   title="Facebook hides this reply from the public">hidden by Facebook</span><?php endif; ?>
