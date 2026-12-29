@@ -152,3 +152,43 @@ corrections to the plan above:
    submission with no usage notes invites blanket rejection, and the own-Page
    tokens already work without Advanced Access. Before any submission, use
    "remove" to trim the queue down to exactly what is being requested.
+
+---
+
+## State as of 29 Dec 2026, evening — one human step remains
+
+Done today, from inside the dashboards:
+
+- **Privacy policy is live and registered.** Public page at
+  https://sumaiya-rahman-liza.github.io/anwar_social_recall_intelligence/privacy.html
+  (GitHub Pages; Meta's validator rejects nip.io/IP-style hosts), saved into the
+  app's Basic settings as both Privacy Policy URL and Data Deletion URL.
+  A copy also serves from the portal at /privacy.php.
+- **The Publish page confirms the whole chain hangs on ONE gate**: Business
+  verification. Everything else for going Live is in place.
+- **The app has no business portfolio connected**, and the connect dialog offers
+  the developer account (Liza) only "Create new account" — meaning that login
+  is not a full-control admin of any existing portfolio (AGI BM Account,
+  Anwar Cement Sheet, Anwar Ispat Ltd, AnwarCement). Security Centre on AGI BM
+  also refuses her role.
+
+**The one human step** (an admin of the business portfolio that owns the five
+Pages — likely AGI BM Account):
+
+1. Business settings → Users → People → make the developer account a full-control
+   **admin** of the portfolio (or do steps 2–3 themselves).
+2. developers.facebook.com → Marketing app → **Verification → Business
+   portfolio** → connect the portfolio.
+3. Security Centre → **Start verification** → upload trade licence + utility
+   bill matching the legal name.
+
+After approval: Publish → Live becomes clickable, and PPCA becomes requestable
+(use the texts in this document).
+
+**Free rival-page intelligence running meanwhile** — Fanpage Karma (Shah, Crown,
+AKS, BSRM, KSRM), Metricool (GPH Ispat, RFL Pipe and Fittings, Seven Rings,
+Madina Polymer + 1 free slot), weekly CSV import into the portal, and Meta
+Business Suite's own **Insights → Benchmarking → Businesses to watch** where the
+team can add the same pages for Meta-native tracking (verified official pages:
+shahcementbd, crowncementbangladesh, Steel.AKS, bsrmbangladesh, ksrmbangladesh,
+SevenRingsCement, gphispat.com.bd, madinapolymer.bd, RFLPIPEnFITTINGS).
