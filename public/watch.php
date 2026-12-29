@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($do === 'add') {
             $r = FbWatch::add((string)($_POST['url'] ?? ''), $unit ?: null,
-                (string)(Auth::user()['full_name'] ?? ''));
+                (string)(Auth::user()['full_name'] ?? ''), (string)($_POST['name'] ?? ''));
             if ($r['ok']) {
                 $msg = ($r['kind'] === 'GROUP' ? 'Group' : 'Page') . ' <strong>'
                      . e($r['name']) . '</strong> is on the watchlist'
@@ -91,6 +91,8 @@ shell_head('FB watchlist', 'watch.php', ['Social · Monitor']);
     <input type="hidden" name="do" value="add">
     <input type="url" name="url" required style="flex:1;min-width:280px"
            placeholder="https://www.facebook.com/groups/…  or  https://www.facebook.com/SomePage">
+    <input type="text" name="name" style="width:200px"
+           placeholder="Name (optional)" title="Facebook often refuses to tell machines a page's name — type it here and the list stays readable either way">
     <button class="btn btn--dark">Watch it</button>
   </form>
   <p class="muted" style="font-size:11.5px;margin:8px 0 0">

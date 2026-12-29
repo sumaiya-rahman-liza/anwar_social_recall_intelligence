@@ -174,7 +174,7 @@ final class FbWatch
     /**
      * @return array{ok:bool, id:int, name:string, kind:string, error:string}
      */
-    public static function add(string $url, ?int $sbu, string $who): array
+    public static function add(string $url, ?int $sbu, string $who, string $givenName = ''): array
     {
         $t = self::parse($url);
         if ($t === null) {
@@ -191,6 +191,13 @@ final class FbWatch
         }
 
         $f = self::face($t['url']);
+
+        // Facebook walls most anonymous readers these days, so a name
+        // typed by the person who pasted the link beats an empty one.
+        // A name Facebook DID supply still wins -- it is the page's own.
+        if ($f['name'] === '' && trim($givenName) !== '') {
+            $f['name'] = mb_substr(trim($givenName), 0, 300);
+        }
 
         // A Page may additionally answer Graph for its numeric id --
         // free when it works, nothing lost when it does not.
