@@ -305,6 +305,109 @@ final class FbWatch
     }
 
     /* ============================================================
+       IMPORT · Fanpage Karma's export becomes the portal's record
+       ============================================================ */
+
+    /**
+     * One CSV from a Fanpage Karma dashboard export (semicolon
+     * separated: Date;Profile;Message;Post interaction rate;
+     * Profile-ID;Post-ID;Link;Image Link). Rival posts land in
+     * sl_content under the rival brand's FACEBOOK channel, so the
+     * Competitor posts screen shows them next to the same rivals'
+     * YouTube videos. The interaction rate rides in the title, since
+     * a rate is what the export carries and honesty beats a guessed
+     * count. Re-importing the same file converges: Post-ID is the
+     * identity.
+     *
+     * @return array{posts:int, skipped:int, unmatched:string[]}
+     */
+    public static function importFpkCsv(string $csv): array
+    {
+        $out = ['posts' => 0, 'skipped' => 0, 'unmatched' => []];
+        $csv = (string)preg_replace('/^\xEF\xBB\xBF/', '', $csv);
+
+        // A real CSV parser, not a line splitter: the Message field
+        // carries the post's own newlines inside its quotes, and
+        // splitting on \n shredded rows into nonsense.
+        $fh = fopen('php://temp', 'r+');
+        fwrite($fh, $csv);
+        rewind($fh);
+
+        $head = fgetcsv($fh, 0, ';', '"', '\\');
+        $idx = array_flip(array_map('trim', (array)$head));
+        foreach (['Date', 'Profile', 'Message', 'Post-ID', 'Link'] as $need) {
+            if (!isset($idx[$need])) {
+                fclose($fh);
+                $out['unmatched'][] = "Not a Fanpage Karma post export (no '$need' column) — this file was skipped.";
+                return $out;
+            }
+        }
+
+        $norm = static fn(string $s): string =>
+            (string)preg_replace('/[^a-z0-9]+/', '', mb_strtolower($s));
+        $brandCache = [];
+        $unmatched = [];
+
+        while (($c = fgetcsv($fh, 0, ';', '"', '\\')) !== false) {
+            if ($c === [null] || count($c) < 3) continue;
+            $profile = trim((string)($c[$idx['Profile']] ?? ''));
+            $postId  = trim((string)($c[$idx['Post-ID']] ?? ''));
+            if ($profile === '' || $postId === '') { $out['skipped']++; continue; }
+
+            if (!array_key_exists($profile, $brandCache)) {
+                $b = Db::row("SELECT id FROM sl_brand WHERE name = ?", [$profile]);
+                if (!$b) {
+                    foreach (Db::rows("SELECT id, name FROM sl_brand") as $r) {
+                        if ($norm((string)$r['name']) === $norm($profile)) { $b = $r; break; }
+                    }
+                }
+                $brandCache[$profile] = $b ? (int)$b['id'] : 0;
+            }
+            if ($brandCache[$profile] === 0) {
+                $unmatched[$profile] = true; $out['skipped']++; continue;
+            }
+            $brandId = $brandCache[$profile];
+
+            $chId = (int)Db::one("SELECT id FROM sl_channel WHERE brand_id = ? AND platform = 'FACEBOOK'",
+                [$brandId], 0);
+            if ($chId === 0) {
+                Db::run("INSERT INTO sl_channel (brand_id, platform, access, handle)
+                         VALUES (?, 'FACEBOOK', 'PUBLIC_API', ?)",
+                    [$brandId, mb_substr($profile, 0, 190)]);
+                $chId = (int)Db::one("SELECT LAST_INSERT_ID()");
+            }
+
+            // "12/16/26, 7:00 PM", with a narrow no-break space before
+            // PM, because exports love invisible characters.
+            $raw = str_replace(["\u{202F}", "\u{00A0}", ','], [' ', ' ', ''], (string)($c[$idx['Date']] ?? ''));
+            $ts = strtotime($raw) ?: time();
+
+            $msg  = (string)($c[$idx['Message']] ?? '');
+            $rate = trim((string)($c[$idx['Post interaction rate']] ?? ''));
+            // The export speaks in raw fractions (0.0569 = 5.69%).
+            if ($rate !== '' && is_numeric($rate)) {
+                $rate = rtrim(rtrim(number_format((float)$rate * 100, 2), '0'), '.') . '%';
+            }
+            $title = trim((string)strtok($msg, "\n"));
+            if ($rate !== '') $title .= ($title !== '' ? '  ·  ' : '') . 'interaction ' . $rate;
+
+            Db::run(
+                "INSERT INTO sl_content (channel_id, platform, ext_id, published_at, kind, title, body, permalink, lang)
+                 VALUES (?,?,?,?,?,?,?,?,?)
+                 ON DUPLICATE KEY UPDATE title = VALUES(title), body = VALUES(body),
+                                         permalink = VALUES(permalink)",
+                [$chId, 'FACEBOOK', mb_substr($postId, 0, 160), date('Y-m-d H:i:s', $ts), 'post',
+                 mb_substr($title, 0, 400), $msg,
+                 mb_substr(trim((string)($c[$idx['Link']] ?? '')), 0, 600),
+                 preg_match('/\p{Bengali}/u', $msg) ? 'bn' : 'en']);
+            $out['posts']++;
+        }
+        fclose($fh);
+        $out['unmatched'] = array_keys($unmatched);
+        return $out;
+    }
+
+    /* ============================================================
        SWEEP · the continuous part, on the hourly schedule
        ============================================================ */
 

@@ -68,6 +68,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $msg = e($r['error']); $tone = 'bad';
             }
+        } elseif ($do === 'fpk') {
+            $stats = ['posts' => 0, 'skipped' => 0, 'unmatched' => []];
+            foreach ((array)($_FILES['csvs']['tmp_name'] ?? []) as $k => $tmp) {
+                if (!is_uploaded_file($tmp)) continue;
+                $r = FbWatch::importFpkCsv((string)file_get_contents($tmp));
+                $stats['posts'] += $r['posts'];
+                $stats['skipped'] += $r['skipped'];
+                $stats['unmatched'] = array_unique(array_merge($stats['unmatched'], $r['unmatched']));
+            }
+            if ($stats['posts'] > 0) {
+                $msg = $stats['posts'] . ' rival post(s) imported — see them under '
+                     . '<a href="competitor-posts.php">Competitor posts</a>.'
+                     . ($stats['unmatched'] ? ' Unmatched profiles skipped: ' . e(implode(', ', $stats['unmatched']))
+                        . ' — add them as brands first.' : '');
+            } else {
+                $msg = 'Nothing imported.' . ($stats['unmatched']
+                    ? ' ' . e(implode(' ', $stats['unmatched']))
+                    : ' Upload the competitor-post CSVs from a Fanpage Karma dashboard export.');
+                $tone = 'warn';
+            }
         } elseif ($id && $do === 'pause') {
             Db::run("UPDATE sl_watch SET status = IF(status='ACTIVE','PAUSED','ACTIVE') WHERE id = ?", [$id]);
             $msg = 'Done.';
@@ -233,5 +253,25 @@ catch (Throwable) {}
   </form>
 </details>
 <?php endif; ?>
+
+<details class="post" style="padding:14px 16px;margin:18px 0 0">
+  <summary style="cursor:pointer;font-weight:600">Import rival posts from Fanpage Karma</summary>
+  <p class="muted" style="font-size:11.5px;margin:8px 0 10px">
+    The free Fanpage Karma account tracks rival Pages; its dashboard exports as CSV
+    (Export → CSV, a zip of files). Unzip it and upload the post files here —
+    <em>Best competitor posts</em>, <em>Weakest competitor posts</em>, or any file with a
+    Post-ID column. Rival Facebook posts then appear under
+    <a href="competitor-posts.php">Competitor posts</a>, next to the same rivals' YouTube
+    videos, with the interaction rate carried in the title. Re-uploading the same file is
+    safe — posts converge on their id. A weekly two-minute habit until Meta's PPCA approval
+    makes it automatic.
+  </p>
+  <form method="post" enctype="multipart/form-data" class="toolbar" style="margin:0;gap:8px">
+    <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+    <input type="hidden" name="do" value="fpk">
+    <input type="file" name="csvs[]" accept=".csv" multiple required style="flex:1;min-width:260px">
+    <button class="btn btn--dark">Import posts</button>
+  </form>
+</details>
 
 <?php shell_foot();
