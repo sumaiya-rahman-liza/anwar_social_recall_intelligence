@@ -49,6 +49,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($id && $do === 'complete') {
             Db::run("UPDATE sl_reply_task SET status='DONE', done_at=NOW() WHERE id = ?", [$id]);
             $msg = 'Marked as handled.';
+        } elseif ($do === 'mhandled' && (int)($_POST['mid'] ?? 0) > 0) {
+            // A group mention: the reply happened on Facebook by hand,
+            // because no machine may post into a group. The record here
+            // just catches up with reality.
+            Db::run("UPDATE sl_mention SET handled = 1 WHERE id = ?", [(int)$_POST['mid']]);
+            $msg = 'Marked as handled — the card is green now.';
         } elseif ($id && $do === 'submit') {
             // Submit = post this reply to Facebook as the Page, now.
             // No approval step: the person writing the words is the
@@ -123,11 +129,15 @@ $where = [
     "m.is_demo = 0",
     "m.is_seeded = 0",
     "m.said_at >= (NOW() - INTERVAL ? DAY)",
-    "(m.source_kind = 'MKT_BRIDGE'
+    // Three provenances belong on this screen: comments on our own
+    // Pages (bridge or linked post), and MANUAL rows -- what a team
+    // member saw with their own eyes in a watched group and logged.
+    "(m.source_kind = 'MANUAL'
+       OR (ch.id IS NOT NULL AND (m.source_kind = 'MKT_BRIDGE'
        OR EXISTS (SELECT 1 FROM sl_content ct2
                     JOIN sl_channel oc ON oc.id = ct2.channel_id
                                       AND oc.platform = 'FACEBOOK' AND oc.access = 'OWNED'
-                   WHERE ct2.id = m.on_content))",
+                   WHERE ct2.id = m.on_content))))",
 ];
 $args = [$fDays];
 if ($unit)   { $where[] = "(COALESCE(t.sbu_id, m.sbu_id) IS NULL OR COALESCE(t.sbu_id, m.sbu_id) = ?)"; $args[] = $unit; }
@@ -146,13 +156,15 @@ if ($fWho === 'AGENT') {
 
 $rows = Db::rows(
     "SELECT m.id AS mention_id, m.author, m.body, m.said_at, m.url, m.sentiment,
-            m.tag, m.handled, m.brand_id, m.thread_json, m.thread_at, b.name AS brand_name,
+            m.tag, m.handled, m.brand_id, m.thread_json, m.thread_at, m.source_kind,
+            b.name AS brand_name, c.name AS community_name,
             t.id AS task_id, t.category, t.risk, t.mode, t.status, t.draft, t.draft_lang,
             t.engine_code, t.posted_reply_id, t.posted_at, t.post_error, t.assigned_to
        FROM sl_mention m
-       JOIN sl_channel ch ON ch.brand_id = m.brand_id
-                         AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
+       LEFT JOIN sl_channel ch ON ch.brand_id = m.brand_id
+                              AND ch.platform = 'FACEBOOK' AND ch.access = 'OWNED'
        LEFT JOIN sl_brand b ON b.id = m.brand_id
+       LEFT JOIN sl_community c ON c.id = m.community_id
        LEFT JOIN sl_reply_task t ON t.mention_id = m.id
       WHERE " . implode(' AND ', $where) . "
       ORDER BY m.said_at DESC
@@ -167,6 +179,11 @@ $lightOf = static function (array $r): string {
             return (string)$r['mode'] === 'HOLDING' ? 'AMBER' : 'RED';
         }
         return 'GREEN';                       // answered or marked handled
+    }
+    // A group mention a team member logged: no machine can answer in
+    // a group, so it is RED until a person replies there and marks it.
+    if ((string)($r['source_kind'] ?? '') === 'MANUAL') {
+        return (int)$r['handled'] === 1 ? 'GREEN' : 'RED';
     }
     if ((int)$r['handled'] === 1) return 'GREEN';  // the team dealt with it elsewhere
     if (in_array((string)$r['tag'], ['QUESTION', 'PRAISE', 'COMPLAINT', 'LEAD'], true)) {
@@ -364,6 +381,10 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
               </div>
             <?php elseif ($r['task_id'] !== null): ?>
               <div class="muted" style="font-size:12px">Marked handled in the queue — no reply was posted from here.</div>
+            <?php elseif ((string)($r['source_kind'] ?? '') === 'MANUAL'): ?>
+              <div class="muted" style="font-size:12px">Answered on Facebook by hand<?=
+                $r['community_name'] ? ', in ' . e((string)$r['community_name']) : '' ?> — a person
+                replied where the machine cannot, and marked it here.</div>
             <?php else: ?>
               <div class="muted" style="font-size:12px">Dealt with by the team in the marketing app.</div>
             <?php endif; ?>
@@ -375,6 +396,21 @@ $card = static function (array $r, string $light) use ($COLOR, $LABEL, $dot, $bn
                 ? 'This arrived already older than the agent\'s window, so it was never queued. Reply from the permalink if it still matters.'
                 : 'The agent leaves these alone on purpose.' ?>
           </p>
+
+        <?php elseif ($r['task_id'] === null): /* a logged group mention: hands only */ ?>
+          <p class="muted" style="font-size:12px;margin:9px 0 0">
+            <?= $r['community_name'] !== null && $r['community_name'] !== ''
+                ? 'Seen in <strong>' . e((string)$r['community_name']) . '</strong> by a team member. '
+                : 'Logged by a team member. ' ?>
+            No machine may post inside a group — Facebook closed that door for everyone. Open it
+            above, answer there yourself (or as the Page, where the group allows Pages), then:
+          </p>
+          <form method="post" style="margin:8px 0 0">
+            <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+            <input type="hidden" name="do" value="mhandled">
+            <input type="hidden" name="mid" value="<?= (int)$r['mention_id'] ?>">
+            <button class="btn btn--dark">I replied on Facebook — mark as handled</button>
+          </form>
 
         <?php else: /* RED or AMBER: the composer lives here */ ?>
           <?php if ($light === 'AMBER' && !empty($r['posted_at'])): ?>
