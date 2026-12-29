@@ -1,0 +1,286 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * The Facebook watchlist: Pages and Groups, added by URL.
+ *
+ * Paste a URL, the system works out what it is, fetches its public
+ * face, and keeps re-fetching it on the hourly schedule. The face is
+ * what Facebook leaves readable without approval or a login:
+ * the og: tags of the public HTML (title, description, picture) and,
+ * where the markup carries one, the follower/member figure.
+ *
+ * Deliberately NOT here: reading group posts (Meta retired the Groups
+ * API in 2024 -- no app can) and reading other Pages' posts (needs
+ * the PPCA approval FB_PPCA_APPROVED already waits for). The fetch is
+ * one anonymous GET of the public page, the same thing any logged-out
+ * browser does -- no session, no pretending to be a person.
+ */
+final class FbWatch
+{
+    /** Schema 022 applied? */
+    public static function ready(): bool
+    {
+        return (bool)Db::one(
+            "SELECT COUNT(*) FROM information_schema.tables
+              WHERE table_schema = DATABASE() AND table_name = 'sl_watch'", [], 0);
+    }
+
+    /* ============================================================
+       PARSE · what did they paste?
+       ============================================================ */
+
+    /**
+     * @return array{kind:string, slug:string, url:string}|null
+     */
+    public static function parse(string $url): ?array
+    {
+        $url = trim($url);
+        if ($url === '') return null;
+        if (!preg_match('~^https?://~i', $url)) $url = 'https://' . $url;
+        $p = parse_url($url);
+        $host = strtolower((string)($p['host'] ?? ''));
+        if (!str_contains($host, 'facebook.com') && !str_contains($host, 'fb.com')) return null;
+        $path = trim((string)($p['path'] ?? ''), '/');
+        parse_str((string)($p['query'] ?? ''), $q);
+
+        // Groups first: facebook.com/groups/<id or slug>/...
+        if (preg_match('~^groups/([^/]+)~i', $path, $m)) {
+            $slug = $m[1];
+            return ['kind' => 'GROUP', 'slug' => $slug,
+                    'url' => 'https://www.facebook.com/groups/' . $slug . '/'];
+        }
+        // profile.php?id=123 -- a Page (or profile) by numeric id.
+        if (stripos($path, 'profile.php') === 0 && !empty($q['id'])) {
+            $slug = (string)$q['id'];
+            return ['kind' => 'PAGE', 'slug' => $slug,
+                    'url' => 'https://www.facebook.com/' . $slug];
+        }
+        // people/<Name>/<id>/
+        if (preg_match('~^people/[^/]+/(\d+)~i', $path, $m)) {
+            return ['kind' => 'PAGE', 'slug' => $m[1],
+                    'url' => 'https://www.facebook.com/' . $m[1]];
+        }
+        // Plain page slug: facebook.com/AnwarCement (strip trailing bits).
+        if (preg_match('~^([A-Za-z0-9.\-]+)~', $path, $m) && $m[1] !== ''
+            && !in_array(strtolower($m[1]), ['watch', 'reel', 'share', 'photo', 'story.php', 'login'], true)) {
+            return ['kind' => 'PAGE', 'slug' => $m[1],
+                    'url' => 'https://www.facebook.com/' . $m[1]];
+        }
+        return null;
+    }
+
+    /* ============================================================
+       FETCH · the public face, anonymously
+       ============================================================ */
+
+    /**
+     * One anonymous GET of the public URL, read for its og: tags.
+     *
+     * @return array{ok:bool, name:string, about:string, pic:string, size:string, error:string}
+     */
+    public static function face(string $url): array
+    {
+        // One retry on a dead connection: the office host throws an
+        // intermittent "self-signed certificate in certificate chain"
+        // on cold connections (endpoint security in the TLS path), and
+        // a second attempt clears it -- the same lesson AiEngine::post
+        // already carries.
+        $f = self::faceOnce($url);
+        if (!$f['ok'] && (str_contains($f['error'], 'certificate') || str_contains($f['error'], 'empty body'))) {
+            sleep(1);
+            $f = self::faceOnce($url);
+        }
+        return $f;
+    }
+
+    private static function faceOnce(string $url): array
+    {
+        $out = ['ok' => false, 'name' => '', 'about' => '', 'pic' => '', 'size' => '', 'error' => ''];
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_MAXREDIRS      => 5,
+            CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_TIMEOUT        => 30,
+            // A browser-shaped UA: facebook serves og: tags to crawlers
+            // and browsers alike, but an obviously-bot UA gets less.
+            CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                                    . 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            CURLOPT_HTTPHEADER     => ['Accept-Language: en-US,en;q=0.9,bn;q=0.8'],
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+        if ($ca = Env::get('HTTP_CA_BUNDLE', '')) curl_setopt($ch, CURLOPT_CAINFO, $ca);
+        $html   = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err    = curl_error($ch);
+        curl_close($ch);
+
+        if (!is_string($html) || $html === '') {
+            $out['error'] = $err !== '' ? $err : "HTTP $status with an empty body.";
+            return $out;
+        }
+
+        $meta = static function (string $prop) use ($html): string {
+            if (preg_match('~<meta[^>]+property=["\']' . preg_quote($prop, '~') . '["\'][^>]+content=["\']([^"\']*)["\']~i', $html, $m)
+             || preg_match('~<meta[^>]+content=["\']([^"\']*)["\'][^>]+property=["\']' . preg_quote($prop, '~') . '["\']~i', $html, $m)) {
+                return html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+            return '';
+        };
+
+        $title = $meta('og:title');
+        if ($title === '' && preg_match('~<title>([^<]+)</title>~i', $html, $m)) {
+            $title = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        // Facebook suffixes " | Facebook" and login walls title as
+        // "Log into Facebook" -- the second is a non-answer.
+        $title = trim((string)preg_replace('~\s*[|\-–]\s*Facebook\s*$~i', '', $title));
+        // "Log in", "Error", "Content Not Found": Facebook answered a
+        // bot-shaped visitor with a wall, not the page. A non-answer.
+        if ($title === '' || stripos($title, 'log in') !== false
+            || stripos($title, 'log into') !== false
+            || strcasecmp($title, 'Error') === 0
+            || stripos($title, 'content not found') !== false
+            || stripos($title, 'page not found') !== false) {
+            $out['error'] = 'Facebook showed a wall instead of the public face this time. '
+                          . 'The link stays on the list; the hourly sweep keeps trying.';
+            return $out;
+        }
+
+        $about = $meta('og:description');
+        // The description usually opens with the size: "Anwar Cement.
+        // 1,234,567 likes · ..." or "Group. 45K members".
+        $size = '';
+        if (preg_match('~([\d.,]+\s*[KM]?)\s*(likes|followers|members)~iu', $about, $m)) {
+            $size = trim($m[1]) . ' ' . strtolower($m[2]);
+        }
+
+        $out['ok']    = true;
+        $out['name']  = mb_substr($title, 0, 300);
+        $out['about'] = mb_substr($about, 0, 2000);
+        $out['pic']   = mb_substr($meta('og:image'), 0, 600);
+        $out['size']  = mb_substr($size, 0, 80);
+        return $out;
+    }
+
+    /* ============================================================
+       ADD · paste a URL, get a tracked row
+       ============================================================ */
+
+    /**
+     * @return array{ok:bool, id:int, name:string, kind:string, error:string}
+     */
+    public static function add(string $url, ?int $sbu, string $who): array
+    {
+        $t = self::parse($url);
+        if ($t === null) {
+            return ['ok' => false, 'id' => 0, 'name' => '', 'kind' => '',
+                    'error' => 'That does not look like a facebook.com Page or Group link.'];
+        }
+
+        $dup = Db::row("SELECT id, name FROM sl_watch WHERE kind = ? AND slug = ?",
+            [$t['kind'], $t['slug']]);
+        if ($dup) {
+            return ['ok' => false, 'id' => (int)$dup['id'], 'name' => (string)$dup['name'],
+                    'kind' => $t['kind'],
+                    'error' => 'Already on the list' . ($dup['name'] !== '' ? ' as "' . $dup['name'] . '"' : '') . '.'];
+        }
+
+        $f = self::face($t['url']);
+
+        // A Page may additionally answer Graph for its numeric id --
+        // free when it works, nothing lost when it does not.
+        $extId = ctype_digit($t['slug']) ? $t['slug'] : '';
+
+        Db::run(
+            "INSERT INTO sl_watch (kind, url, slug, external_id, name, about, pic_url,
+                                   size_label, sbu_id, added_by, last_checked_at, last_error)
+             VALUES (?,?,?,?,?,?,?,?,?,?, NOW(), ?)",
+            [$t['kind'], $t['url'], $t['slug'], $extId,
+             $f['name'], $f['about'] !== '' ? $f['about'] : null, $f['pic'], $f['size'],
+             $sbu ?: null, mb_substr($who, 0, 120), $f['ok'] ? '' : mb_substr($f['error'], 0, 300)]);
+        $id = (int)Db::one("SELECT LAST_INSERT_ID()");
+
+        if ($f['ok']) self::snapshot($id, $f);
+
+        return ['ok' => true, 'id' => $id,
+                'name' => $f['name'] !== '' ? $f['name'] : $t['slug'],
+                'kind' => $t['kind'],
+                'error' => $f['ok'] ? '' : $f['error']];
+    }
+
+    private static function snapshot(int $watchId, array $f): void
+    {
+        Db::run(
+            "INSERT INTO sl_watch_snapshot (watch_id, snap_date, name, size_label, about_hash)
+             VALUES (?, CURDATE(), ?, ?, ?)
+             ON DUPLICATE KEY UPDATE name = VALUES(name), size_label = VALUES(size_label),
+                                     about_hash = VALUES(about_hash)",
+            [$watchId, $f['name'], $f['size'], md5((string)$f['about'])]);
+    }
+
+    /* ============================================================
+       SWEEP · the continuous part, on the hourly schedule
+       ============================================================ */
+
+    /**
+     * Re-read every ACTIVE target, record what changed. Gentle on
+     * purpose: stalest first, bounded per run, one plain GET each.
+     *
+     * @return array{checked:int, changed:int, errors:int}
+     */
+    public static function sweep(int $limit = 30): array
+    {
+        $out = ['checked' => 0, 'changed' => 0, 'errors' => 0];
+        if (!self::ready()) return $out;
+
+        $rows = Db::rows(
+            "SELECT * FROM sl_watch WHERE status = 'ACTIVE'
+              ORDER BY (last_checked_at IS NULL) DESC, last_checked_at
+              LIMIT " . max(1, $limit));
+
+        foreach ($rows as $w) {
+            $f = self::face((string)$w['url']);
+            $out['checked']++;
+
+            if (!$f['ok']) {
+                $out['errors']++;
+                Db::run("UPDATE sl_watch SET last_checked_at = NOW(), last_error = ? WHERE id = ?",
+                    [mb_substr($f['error'], 0, 300), (int)$w['id']]);
+                continue;
+            }
+
+            // What moved since last look? Names and sizes are the two
+            // things worth a sentence; the description is hashed into
+            // the snapshot so a repitch shows in history.
+            $changes = [];
+            if ($f['name'] !== '' && $f['name'] !== (string)$w['name']) {
+                $changes[] = 'renamed from "' . $w['name'] . '" to "' . $f['name'] . '"';
+            }
+            if ($f['size'] !== '' && $f['size'] !== (string)$w['size_label']) {
+                $changes[] = 'size ' . ($w['size_label'] !== '' ? $w['size_label'] . ' → ' : 'now ') . $f['size'];
+            }
+
+            Db::run(
+                "UPDATE sl_watch
+                    SET name = ?, about = ?, pic_url = ?, size_label = ?,
+                        last_checked_at = NOW(), last_error = '',
+                        last_change = IF(? <> '', CONCAT(DATE_FORMAT(NOW(), '%b %e'), ': ', ?), last_change)
+                  WHERE id = ?",
+                [$f['name'] !== '' ? $f['name'] : $w['name'],
+                 $f['about'] !== '' ? $f['about'] : $w['about'],
+                 $f['pic'] !== '' ? $f['pic'] : $w['pic_url'],
+                 $f['size'] !== '' ? $f['size'] : $w['size_label'],
+                 implode('; ', $changes), mb_substr(implode('; ', $changes), 0, 460),
+                 (int)$w['id']]);
+
+            self::snapshot((int)$w['id'], $f);
+            if ($changes) $out['changed']++;
+        }
+        return $out;
+    }
+}

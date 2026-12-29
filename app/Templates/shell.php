@@ -231,6 +231,7 @@ const SL_NAV = [
                           ['competitor-posts.php', 'Competitor posts', 'target'],
                           ['spot-check.php', 'Spot-check', 'doc'],
                           ['mentions.php', 'Mentions', 'chat'],
+                          ['watch.php', 'FB watchlist', 'target'],
                           ['influencers.php', 'Influencers', 'star'], ['media.php', 'Media', 'news']],
     'Social · Intelligence' => [['brand-health.php', 'Brand health', 'shield'], ['community.php', 'Community', 'users'],
                           ['competitors.php', 'Competitors', 'target'], ['sites.php', 'Website watch', 'link'],

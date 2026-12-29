@@ -370,6 +370,14 @@ else
   say "comment thread columns already present, skipping 021"
 fi
 
+HAS_WATCH=$(mysql_do -N -B "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${DB_NAME}' AND table_name='sl_watch'" 2>/dev/null || echo 0)
+if [ "$HAS_WATCH" = "0" ]; then
+  say "applying 022_fb_watch.sql"
+  mysql_do "$DB_NAME" < /var/www/html/database/022_fb_watch.sql || say "022 partially applied"
+else
+  say "watchlist tables already present, skipping 022"
+fi
+
 # ---------- derived AI Recall data ----------
 #
 # "Ours" is scoped to the audit's unit: Anwar Ispat is ours in Ispat's
