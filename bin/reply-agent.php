@@ -121,6 +121,7 @@ if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
 
 $r = ReplyAgent::run($limit, null, $days);
 
+if ($r['tagged']) $say(sprintf('%d post(s) found that tag our Pages.', $r['tagged']));
 $say(sprintf('%d new task(s) from triage.', $r['triaged']));
 if (ReplyAgent::enabled()) {
     $say(sprintf('%d replied in full, %d held with the holding line (a person follows up).',

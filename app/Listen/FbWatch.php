@@ -335,10 +335,20 @@ final class FbWatch
 
         $head = fgetcsv($fh, 0, ';', '"', '\\');
         $idx = array_flip(array_map('trim', (array)$head));
+
+        // The Overview tab exports per-rival FIGURES rather than
+        // posts: "Followers by profile" carries each Page's follower
+        // count and -- better -- its REAL Facebook Page id. Those
+        // become daily snapshots, so the Competitors screens grow
+        // rival Facebook trend lines.
+        if (isset($idx['Follower'], $idx['Profile-ID']) && !isset($idx['Post-ID'])) {
+            return self::importFpkFollowers($fh, $idx);
+        }
+
         foreach (['Date', 'Profile', 'Message', 'Post-ID', 'Link'] as $need) {
             if (!isset($idx[$need])) {
                 fclose($fh);
-                $out['unmatched'][] = "Not a Fanpage Karma post export (no '$need' column) — this file was skipped.";
+                $out['unmatched'][] = "Skipped a file that is neither a post export nor a followers chart.";
                 return $out;
             }
         }
@@ -401,6 +411,63 @@ final class FbWatch
                  mb_substr(trim((string)($c[$idx['Link']] ?? '')), 0, 600),
                  preg_match('/\p{Bengali}/u', $msg) ? 'bn' : 'en']);
             $out['posts']++;
+        }
+        fclose($fh);
+        $out['unmatched'] = array_keys($unmatched);
+        return $out;
+    }
+
+    /**
+     * "Followers by profile": one row per tracked Page with its
+     * follower count and true Page id. Followers land as today's
+     * sl_channel_snapshot (source IMPORT), and a channel that never
+     * knew its Page's real id learns it here.
+     *
+     * @param resource $fh positioned after the header row
+     */
+    private static function importFpkFollowers($fh, array $idx): array
+    {
+        $out = ['posts' => 0, 'followers' => 0, 'skipped' => 0, 'unmatched' => []];
+        $norm = static fn(string $s): string =>
+            (string)preg_replace('/[^a-z0-9]+/', '', mb_strtolower($s));
+        $unmatched = [];
+
+        while (($c = fgetcsv($fh, 0, ';', '"', '\\')) !== false) {
+            $profile = trim((string)($c[$idx['Profile']] ?? ''));
+            $network = trim((string)($c[$idx['Social network']] ?? ''));
+            $value   = (string)($c[$idx['Follower']] ?? '');
+            $pageId  = trim((string)($c[$idx['Profile-ID']] ?? ''));
+            if ($profile === '' || strtoupper($network) !== 'FACEBOOK' || !is_numeric($value)) {
+                $out['skipped']++; continue;
+            }
+
+            $b = Db::row("SELECT id FROM sl_brand WHERE name = ?", [$profile]);
+            if (!$b) {
+                foreach (Db::rows("SELECT id, name FROM sl_brand") as $r) {
+                    if ($norm((string)$r['name']) === $norm($profile)) { $b = $r; break; }
+                }
+            }
+            if (!$b) { $unmatched[$profile] = true; $out['skipped']++; continue; }
+            $brandId = (int)$b['id'];
+
+            $chId = (int)Db::one("SELECT id FROM sl_channel WHERE brand_id = ? AND platform = 'FACEBOOK'",
+                [$brandId], 0);
+            if ($chId === 0) {
+                Db::run("INSERT INTO sl_channel (brand_id, platform, access, handle)
+                         VALUES (?, 'FACEBOOK', 'PUBLIC_API', ?)", [$brandId, mb_substr($profile, 0, 190)]);
+                $chId = (int)Db::one("SELECT LAST_INSERT_ID()");
+            }
+            if (ctype_digit($pageId)) {
+                Db::run("UPDATE sl_channel SET external_id = ?,
+                                url = IF(url='', CONCAT('https://www.facebook.com/', ?), url)
+                          WHERE id = ? AND external_id = ''", [$pageId, $pageId, $chId]);
+            }
+
+            Db::run("INSERT INTO sl_channel_snapshot (channel_id, snap_date, followers, source)
+                     VALUES (?, CURDATE(), ?, 'IMPORT')
+                     ON DUPLICATE KEY UPDATE followers = VALUES(followers), source = 'IMPORT'",
+                [$chId, (int)round((float)$value)]);
+            $out['followers']++;
         }
         fclose($fh);
         $out['unmatched'] = array_keys($unmatched);

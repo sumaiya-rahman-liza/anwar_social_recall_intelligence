@@ -69,23 +69,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $msg = e($r['error']); $tone = 'bad';
             }
         } elseif ($do === 'fpk') {
-            $stats = ['posts' => 0, 'skipped' => 0, 'unmatched' => []];
+            $stats = ['posts' => 0, 'followers' => 0, 'skipped' => 0, 'unmatched' => []];
             foreach ((array)($_FILES['csvs']['tmp_name'] ?? []) as $k => $tmp) {
                 if (!is_uploaded_file($tmp)) continue;
                 $r = FbWatch::importFpkCsv((string)file_get_contents($tmp));
                 $stats['posts'] += $r['posts'];
+                $stats['followers'] += $r['followers'] ?? 0;
                 $stats['skipped'] += $r['skipped'];
                 $stats['unmatched'] = array_unique(array_merge($stats['unmatched'], $r['unmatched']));
             }
-            if ($stats['posts'] > 0) {
-                $msg = $stats['posts'] . ' rival post(s) imported — see them under '
-                     . '<a href="competitor-posts.php">Competitor posts</a>.'
+            if ($stats['posts'] > 0 || $stats['followers'] > 0) {
+                $bits = [];
+                if ($stats['posts'])     $bits[] = $stats['posts'] . ' rival post(s) → <a href="competitor-posts.php">Competitor posts</a>';
+                if ($stats['followers']) $bits[] = $stats['followers'] . ' follower snapshot(s) → <a href="competitors.php">Competitors</a>';
+                $msg = 'Imported: ' . implode('; ', $bits) . '.'
                      . ($stats['unmatched'] ? ' Unmatched profiles skipped: ' . e(implode(', ', $stats['unmatched']))
                         . ' — add them as brands first.' : '');
             } else {
                 $msg = 'Nothing imported.' . ($stats['unmatched']
                     ? ' ' . e(implode(' ', $stats['unmatched']))
-                    : ' Upload the competitor-post CSVs from a Fanpage Karma dashboard export.');
+                    : ' Upload CSVs from a Fanpage Karma dashboard export (posts or followers files).');
                 $tone = 'warn';
             }
         } elseif ($id && $do === 'pause') {

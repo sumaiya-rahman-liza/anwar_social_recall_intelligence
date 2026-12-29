@@ -133,7 +133,7 @@ $where = [
     // Pages (bridge or linked post), and MANUAL rows -- what a team
     // member saw with their own eyes in a watched group and logged.
     "(m.source_kind = 'MANUAL'
-       OR (ch.id IS NOT NULL AND (m.source_kind = 'MKT_BRIDGE'
+       OR (ch.id IS NOT NULL AND (m.source_kind IN ('MKT_BRIDGE', 'TAGGED')
        OR EXISTS (SELECT 1 FROM sl_content ct2
                     JOIN sl_channel oc ON oc.id = ct2.channel_id
                                       AND oc.platform = 'FACEBOOK' AND oc.access = 'OWNED'

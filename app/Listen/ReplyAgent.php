@@ -97,7 +97,7 @@ final class ReplyAgent
      */
     /** The structural scope test, shared by triage and pending. */
     private const OWN_POST = "
-        (   (m.source_kind = 'MKT_BRIDGE' AND m.is_seeded = 0)
+        (   (m.source_kind IN ('MKT_BRIDGE', 'TAGGED') AND m.is_seeded = 0)
          OR EXISTS (SELECT 1 FROM sl_content ct
                       JOIN sl_channel oc ON oc.id = ct.channel_id
                                         AND oc.platform = 'FACEBOOK' AND oc.access = 'OWNED'
@@ -175,6 +175,8 @@ final class ReplyAgent
     public static function commentCandidates(array $row): array
     {
         $ext = (string)$row['ext_id'];
+        // A tagged POST: the reply is a comment on the post itself.
+        if (str_starts_with($ext, 'tag_')) return [substr($ext, 4)];
         if (!str_starts_with($ext, 'mktc_')) return [$ext];
 
         $url = (string)($row['url'] ?? '');
@@ -197,6 +199,59 @@ final class ReplyAgent
     }
 
     /* ============================================================
+       TAGGED · posts anywhere on Facebook that name our Page
+       ============================================================ */
+
+    /**
+     * Facebook tells a Page when it is @-mentioned: GET /{page}/tagged
+     * works with the tokens we already hold, no extra approval. Every
+     * public post that tags one of our Pages becomes a mention here
+     * (source_kind TAGGED), and the ordinary run answers it -- a
+     * thank-you tailored to what was said, or the acknowledgment +
+     * human queue when it asks for something real. If Facebook
+     * refuses the comment (some surfaces disallow Pages), the task
+     * fails into the human queue with the reason on it.
+     *
+     * @return int new mentions found
+     */
+    public static function sweepTagged(int $days = 7): int
+    {
+        $n = 0;
+        $chs = Db::rows("SELECT id, brand_id, sbu_id, external_id, handle FROM sl_channel
+                          WHERE platform='FACEBOOK' AND access='OWNED' AND external_id <> ''");
+        foreach ($chs as $ch) {
+            $token = self::pageToken((string)$ch['external_id'], (string)$ch['handle']);
+            if ($token === null) continue;
+
+            $j = self::graphGet(rawurlencode((string)$ch['external_id'])
+                . '/tagged?fields=id,message,permalink_url,created_time,from&limit=25', $token);
+            if (isset($j['error']) || !isset($j['data'])) continue;
+
+            foreach ((array)$j['data'] as $p) {
+                $pid = (string)($p['id'] ?? '');
+                $at  = (string)($p['created_time'] ?? '');
+                if ($pid === '' || $at === '') continue;
+                if (strtotime($at) < strtotime("-{$days} days")) continue;
+
+                $msg = (string)($p['message'] ?? '');
+                $aff = Db::run(
+                    "INSERT IGNORE INTO sl_mention
+                       (brand_id, sbu_id, platform, ext_id, found_at, said_at, author, body, url,
+                        sentiment, tag, is_seeded, is_demo, risk, evidence, source_kind)
+                     VALUES (?,?,'FACEBOOK',?,NOW(),?,?,?,?, 'UNKNOWN', 'OTHER', 0, 0, 'LOW',
+                             'VERIFIED', 'TAGGED')",
+                    [(int)$ch['brand_id'], $ch['sbu_id'] !== null ? (int)$ch['sbu_id'] : null,
+                     'tag_' . $pid, date('Y-m-d H:i:s', strtotime($at)),
+                     mb_substr((string)($p['from']['name'] ?? ''), 0, 190),
+                     mb_substr($msg !== '' ? $msg : '(a post that tagged our Page)', 0, 4000),
+                     mb_substr((string)($p['permalink_url'] ?? ''), 0, 600)]);
+                if ($aff > 0) $n++;
+            }
+        }
+        return $n;
+    }
+
+    /* ============================================================
        RUN · triage, draft, post, notify
        ============================================================ */
 
@@ -210,7 +265,7 @@ final class ReplyAgent
     public static function run(int $limit = 10, ?bool $post = null, int $maxAgeDays = 7): array
     {
         $post ??= self::enabled();
-        $out = ['triaged' => 0, 'auto' => 0, 'holding' => 0, 'drafted' => 0,
+        $out = ['triaged' => 0, 'tagged' => 0, 'auto' => 0, 'holding' => 0, 'drafted' => 0,
                 'already' => 0, 'threads' => 0, 'errors' => [], 'human' => []];
 
         if (!self::ready()) {
@@ -218,6 +273,7 @@ final class ReplyAgent
             return $out;
         }
 
+        $out['tagged'] = self::sweepTagged($maxAgeDays);
         $out['triaged'] = self::triage($maxAgeDays);
 
         foreach (self::pending($limit) as $row) {
