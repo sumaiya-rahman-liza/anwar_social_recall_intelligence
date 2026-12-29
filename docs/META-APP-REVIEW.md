@@ -1,0 +1,122 @@
+# Meta App Review — the two approvals this portal is waiting for
+
+App: **Marketing** (App ID `2589930184801546`) — the same app whose Page tokens
+already power the reply agent.
+
+Two features to request, one dashboard trip:
+
+| Feature | What it unlocks in this portal | Review weight |
+|---|---|---|
+| **oEmbed Read** | FB watchlist auto-fills Page names, pictures, sizes | Light — usually days |
+| **Page Public Content Access (PPCA)** | Rival Pages' posts + engagement flow into Competitor posts automatically (`FacebookPublicCollector` is already built; flip `FB_PPCA_APPROVED=true` on approval) | Heavy — App Review **and** Business Verification, typically 2–6 weeks |
+
+---
+
+## Step 0 — Business Verification (PPCA requires it; do this first)
+
+developers.facebook.com → the **Marketing** app → **Settings → Basic →
+Verification**, or Business Manager → **Security Centre → Start Verification**.
+
+Meta will ask for, in the legal entity's name (Anwar Group / the entity that
+owns the Pages):
+
+- Legal business name and address — must match the documents exactly
+- A registration document: certificate of incorporation / trade licence
+- A utility bill or bank statement showing name + address
+- A business phone number or email on the company domain (they verify it)
+
+Only someone with the company's papers can do this part. Everything else below
+is paste-ready.
+
+---
+
+## Step 1 — App Review requests
+
+developers.facebook.com → Marketing app → **App Review → Permissions and
+Features** → search each feature → **Request Advanced Access**.
+
+### 1a. oEmbed Read — paste this as the usage description
+
+> Our company (Anwar Group of Industries, Bangladesh — building materials:
+> cement, steel, polymer, roofing) operates an internal social-listening portal
+> used only by our own marketing employees. The portal keeps a watchlist of
+> Facebook Pages relevant to our market. We use oEmbed Read for exactly one
+> purpose: when an employee adds a Page URL to the watchlist, we call the
+> oEmbed endpoint to display that Page's correct public name and thumbnail
+> inside our internal dashboard, so the watchlist is readable. No end-user
+> data is involved, nothing is republished outside our internal tool, and the
+> endpoint is called at most once per watched Page per hour.
+
+### 1b. Page Public Content Access — paste this as the usage description
+
+> Anwar Group of Industries (Bangladesh) manufactures building materials —
+> cement, steel, polymer pipes and fittings, and roofing sheets — under brands
+> including Anwar Cement, Anwar Ispat, A1 Polymer and Anwar Cement Sheet. We
+> operate five official Facebook Pages through this app today (reading our own
+> Pages' insights and replying to our own Pages' comments).
+>
+> We request Page Public Content Access for **competitive benchmarking**: our
+> internal marketing-analytics portal tracks roughly 48 competitor brands in
+> the Bangladeshi building-materials market (for example Shah Cement, BSRM,
+> and comparable manufacturers). We already benchmark their public YouTube
+> channels and press coverage; PPCA would let us include their **public
+> Facebook Page posts and public engagement counts** in the same internal
+> dashboards: share of voice, posting frequency, campaign timing, and
+> engagement benchmarks against our own measured Page performance.
+>
+> Specifically, the portal would call `GET /{page-id}/posts` (public posts of
+> identified competitor Pages on our configured list) and read public fields:
+> message, permalink, created time, and public reaction/comment/share counts.
+>
+> Data handling: results are stored in our own MySQL database on our own
+> server, displayed only inside an internal, password-protected portal used by
+> our marketing employees (fewer than 20 people). We do not collect data about
+> individual people — Page-level public content only. We do not sell, license,
+> resell or share the data with any third party, do not use it for
+> surveillance, and do not republish it. Rows are deleted when a competitor is
+> removed from our tracked list, and on any valid request from Meta.
+
+### The screencast (Meta requires one for PPCA)
+
+Record 2–4 minutes, no sound needed, showing the portal at
+`https://listening.a1polymer.net` (or the IP portal):
+
+1. Sign in — shows it is a closed internal tool.
+2. **Competitors** screen — the tracked rival brand list.
+3. **Competitor posts** screen — show rival YouTube posts flowing today, and
+   say (in a caption) that approved Facebook Page posts would appear here
+   identically.
+4. **Channels** screen — show a competitor's Facebook channel row sitting
+   `UNRESOLVED`/waiting.
+5. **FB watchlist** — paste a rival Page URL, show it joins the tracking list.
+
+Upload it in the App Review request where Meta asks "show us how your app
+uses this feature".
+
+### Data-handling questionnaire — short answers that match the code
+
+- *Who accesses the data?* Internal marketing employees of Anwar Group only;
+  the portal requires login and runs on our own server.
+- *Where is it stored?* Our own MySQL database (DigitalOcean droplet we
+  control), daily backups on the same volume, never a third party.
+- *Do you share/sell data?* No, to both.
+- *Do you serve ads with it?* No.
+- *Deletion policy.* Removing a competitor from the register deletes its rows;
+  we honour deletion requests from Meta within 30 days.
+- *AI usage.* Public post text may be summarised by AI models to produce
+  internal competitive summaries; no model training on the data.
+
+---
+
+## Step 2 — the day each approval lands
+
+- **oEmbed Read:** nothing to configure — the watchlist's hourly sweep starts
+  succeeding on its own (`FbWatch` falls back from HTML to whatever answers).
+- **PPCA:** Dokploy → Environment → set `FB_PPCA_APPROVED=true` → Deploy.
+  Then on the Channels screen link each rival's Facebook channel (or run
+  `php bin/resolve-channels.php`), and the Saturday sync starts pulling their
+  posts into Competitor posts, Share of voice and Brand health.
+
+If Meta rejects the first attempt (common), the rejection names the missing
+piece — usually a clearer screencast. Resubmit with that piece; second
+attempts routinely pass.
