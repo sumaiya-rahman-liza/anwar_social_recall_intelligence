@@ -120,3 +120,35 @@ uses this feature".
 If Meta rejects the first attempt (common), the rejection names the missing
 piece — usually a clearer screencast. Resubmit with that piece; second
 attempts routinely pass.
+
+---
+
+## Reality check from inside the dashboard (29 Dec 2026)
+
+Walked the actual Marketing-app dashboard and Meta's current docs. Three
+corrections to the plan above:
+
+1. **This app uses Meta's NEW use-case dashboard, and PPCA is not offered in
+   any available use case** — not under "Manage everything on your Page", not
+   in the add-use-case catalogue. PPCA still exists platform-wide (docs
+   confirm: App Review + Business Verification, "possibly extra contracts"),
+   but on new-style apps Meta does not let you self-serve the request until
+   the business side is in order. The route is therefore:
+   a. Complete **Business Verification** first (Settings → Basic).
+   b. Set the app **Live** (it currently says Unpublished).
+   c. Re-check the Pages use case; if PPCA still is not offered, open a
+      **Meta Direct Support** ticket (available to verified businesses) and
+      request the Page Public Content Access feature for app 2589930184801546
+      — paste the PPCA usage text from this document as the justification.
+
+2. **oEmbed was gutted in Nov 2025**: Meta deprecated the Facebook page-post
+   oEmbed endpoint and removed author_name / author_url / thumbnail from
+   oEmbed responses. It is no longer worth an application for watchlist
+   names. The watchlist's name box and the hourly og-sweep remain the
+   working answer.
+
+3. **The submission queue holds ~40 unsubmitted permission requests** (left
+   from token setup). Do NOT submit that pile as-is — a kitchen-sink
+   submission with no usage notes invites blanket rejection, and the own-Page
+   tokens already work without Advanced Access. Before any submission, use
+   "remove" to trim the queue down to exactly what is being requested.
