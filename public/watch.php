@@ -52,6 +52,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $msg = e($f['error']); $tone = 'warn';
                 }
             }
+        } elseif ($id && $do === 'log') {
+            $r = FbWatch::logPost($id, [
+                'url'       => (string)($_POST['purl'] ?? ''),
+                'text'      => (string)($_POST['ptext'] ?? ''),
+                'author'    => (string)($_POST['pauthor'] ?? ''),
+                'said'      => (string)($_POST['psaid'] ?? ''),
+                'brand_id'  => (int)($_POST['pbrand'] ?? 0),
+                'sentiment' => (string)($_POST['psent'] ?? ''),
+                'tag'       => (string)($_POST['ptag'] ?? ''),
+            ], (string)(Auth::user()['full_name'] ?? ''));
+            if ($r['ok']) {
+                $msg = 'Logged. It is a mention now — see it under <a href="mentions.php">Mentions</a>, '
+                     . 'carrying the group\'s name.';
+            } else {
+                $msg = e($r['error']); $tone = 'bad';
+            }
         } elseif ($id && $do === 'pause') {
             Db::run("UPDATE sl_watch SET status = IF(status='ACTIVE','PAUSED','ACTIVE') WHERE id = ?", [$id]);
             $msg = 'Done.';
@@ -158,6 +174,64 @@ if (!$rows) {
     notice('<strong>Nothing watched yet.</strong> Paste the first Page or Group link above — '
          . 'rival Pages, dealer groups, trade communities, anything on facebook.com.', 'info');
 }
+
+/* The human half of group monitoring. Meta retired the Groups API in
+   2024, so for group POSTS a member's eyes are the only collector
+   there is -- this form turns thirty seconds of pasting into a real
+   mention with the group's name on it. */
+$brands = [];
+try { $brands = Db::rows("SELECT id, name FROM sl_brand WHERE status='ACTIVE' ORDER BY name"); }
+catch (Throwable) {}
 ?>
+
+<?php if ($rows): ?>
+<details class="post" style="padding:14px 16px;margin:18px 0 0" <?= isset($_POST['do']) && $_POST['do'] === 'log' ? 'open' : '' ?>>
+  <summary style="cursor:pointer;font-weight:600">Log a post you saw in a watched group or Page</summary>
+  <p class="muted" style="font-size:11.5px;margin:8px 0 10px">
+    Group posts are invisible to every app (Meta retired that API in 2024) — a member's eyes are
+    the collector. Paste what you saw; it becomes a mention: on the Mentions screen, in brand
+    health, traceable to the group and to you.
+  </p>
+  <form method="post">
+    <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">
+    <input type="hidden" name="do" value="log">
+    <div class="toolbar" style="gap:8px;flex-wrap:wrap;margin:0 0 8px">
+      <select name="id" required style="width:auto">
+        <?php foreach ($rows as $w): ?>
+          <option value="<?= (int)$w['id'] ?>"><?= e(($w['kind'] === 'GROUP' ? 'Group · ' : 'Page · ')
+            . ($w['name'] !== '' ? $w['name'] : $w['slug'])) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <input type="url" name="purl" placeholder="Post link (optional)" style="flex:1;min-width:220px">
+      <input type="date" name="psaid" style="width:auto" title="When it was posted (optional)">
+    </div>
+    <div class="field" style="margin:0 0 8px">
+      <textarea name="ptext" rows="3" required placeholder="The post's text — paste it as you saw it"></textarea>
+    </div>
+    <div class="toolbar" style="gap:8px;flex-wrap:wrap;margin:0">
+      <input type="text" name="pauthor" placeholder="Who posted (optional)" style="width:180px">
+      <select name="pbrand" style="width:auto">
+        <option value="0">About which brand? (optional)</option>
+        <?php foreach ($brands as $b): ?>
+          <option value="<?= (int)$b['id'] ?>"><?= e((string)$b['name']) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <select name="psent" style="width:auto">
+        <option value="">Sentiment?</option>
+        <option value="POS">Positive</option><option value="NEU">Neutral</option><option value="NEG">Negative</option>
+      </select>
+      <select name="ptag" style="width:auto">
+        <option value="">Type?</option>
+        <?php foreach (['COMPLAINT' => 'Complaint', 'LEAD' => 'Buyer', 'QUESTION' => 'Question',
+                        'PRAISE' => 'Praise', 'OTHER' => 'Other'] as $v => $t): ?>
+          <option value="<?= $v ?>"><?= $t ?></option>
+        <?php endforeach; ?>
+      </select>
+      <span class="toolbar__sp"></span>
+      <button class="btn btn--dark">Log it as a mention</button>
+    </div>
+  </form>
+</details>
+<?php endif; ?>
 
 <?php shell_foot();

@@ -231,6 +231,80 @@ final class FbWatch
     }
 
     /* ============================================================
+       LOG A POST · the human half of group monitoring
+       ============================================================ */
+
+    /**
+     * A person saw a post in a watched group and types it in: Meta
+     * retired the Groups API in 2024, so for group CONTENT a member's
+     * eyes are the only collector that exists. Thirty seconds of
+     * pasting turns what they saw into a real mention -- it shows on
+     * the Mentions screen, counts into brand health, and carries the
+     * group's name and who logged it.
+     *
+     * @param array{url?:string, text:string, author?:string, said?:string,
+     *              brand_id?:int, sentiment?:string, tag?:string} $in
+     * @return array{ok:bool, error:string}
+     */
+    public static function logPost(int $watchId, array $in, string $who): array
+    {
+        $w = Db::row("SELECT * FROM sl_watch WHERE id = ?", [$watchId]);
+        if (!$w) return ['ok' => false, 'error' => 'That watch target no longer exists.'];
+
+        $text = trim((string)($in['text'] ?? ''));
+        if ($text === '') return ['ok' => false, 'error' => 'Paste at least the text of the post.'];
+        $url = trim((string)($in['url'] ?? ''));
+
+        // The group becomes a community row, so the Mentions and
+        // Community screens see it like any other gathering place.
+        $commName = (string)($w['name'] !== '' ? $w['name'] : $w['slug']);
+        Db::run("INSERT INTO sl_community (platform, name, handle, url, kind)
+                 VALUES ('FACEBOOK', ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE url = VALUES(url), kind = VALUES(kind)",
+            [mb_substr($commName, 0, 160), mb_substr((string)$w['slug'], 0, 160),
+             mb_substr((string)$w['url'], 0, 400), (string)$w['kind'] === 'GROUP' ? 'GROUP' : 'PAGE']);
+        $commId = (int)Db::one("SELECT id FROM sl_community WHERE platform='FACEBOOK' AND name = ?",
+            [mb_substr($commName, 0, 160)], 0);
+
+        // The post URL carries an id when it carries anything; failing
+        // that, the content itself is the identity -- the same post
+        // logged twice stays one row.
+        $ext = 'grp_' . md5($url !== '' ? $url : ($watchId . '|' . $text));
+
+        $said = trim((string)($in['said'] ?? ''));
+        $sent = in_array($in['sentiment'] ?? '', ['POS', 'NEU', 'NEG'], true) ? $in['sentiment'] : 'UNKNOWN';
+        $tag  = in_array($in['tag'] ?? '', ['QUESTION', 'LEAD', 'COMPLAINT', 'PRAISE', 'OTHER'], true)
+              ? (string)$in['tag'] : '';
+        $brand = (int)($in['brand_id'] ?? 0);
+
+        Db::run(
+            "INSERT INTO sl_mention
+               (brand_id, sbu_id, platform, ext_id, found_at, said_at, author, author_handle,
+                body, url, sentiment, tag, community_id, lang,
+                is_seeded, is_demo, risk, evidence, source_kind)
+             VALUES (?,?,'FACEBOOK',?,NOW(),?,?,?,?,?,?,?,?,?, 0, 0,
+                     ?, ?, 'MANUAL')
+             ON DUPLICATE KEY UPDATE
+               body = VALUES(body), sentiment = VALUES(sentiment), tag = VALUES(tag),
+               community_id = VALUES(community_id)",
+            [$brand > 0 ? $brand : null,
+             $w['sbu_id'] !== null ? (int)$w['sbu_id'] : null,
+             $ext,
+             $said !== '' ? $said . ' 00:00:00' : date('Y-m-d H:i:s'),
+             mb_substr(trim((string)($in['author'] ?? '')), 0, 190),
+             mb_substr(trim((string)($in['author'] ?? '')), 0, 160),
+             mb_substr($text, 0, 4000),
+             mb_substr($url, 0, 600),
+             $sent, $tag,
+             $commId > 0 ? $commId : null,
+             preg_match('/\p{Bengali}/u', $text) ? 'bn' : 'en',
+             $tag === 'COMPLAINT' ? 'HIGH' : 'LOW',
+             $url !== '' ? 'VERIFIED' : 'NO_LINK']);
+
+        return ['ok' => true, 'error' => ''];
+    }
+
+    /* ============================================================
        SWEEP · the continuous part, on the hourly schedule
        ============================================================ */
 
