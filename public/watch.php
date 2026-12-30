@@ -116,9 +116,11 @@ shell_head('FB watchlist', 'watch.php', ['Social · Monitor']);
 <h1>Facebook watchlist</h1>
 <p class="lede">
   Paste any facebook.com Page or Group link and the system watches it from then on — name,
-  description, size, and what changed, re-read every hour with a daily history. Group
-  <em>posts</em> are unreadable by every app (Meta retired that API in 2024); rival Pages'
-  posts unlock the day Meta grants Page Public Content Access<?= $ppca ? ' — which is ON' : '' ?>.
+  description, size, and what changed, re-read every hour with a daily history. Rival Pages'
+  <em>posts</em> arrive through the Fanpage Karma / Metricool imports below and are listed on
+  this page with their interaction rates; Group posts stay human-logged (Meta retired that API
+  in 2024). Direct API collection of rival posts unlocks the day Meta grants Page Public
+  Content Access<?= $ppca ? ' — which is ON' : '' ?>.
 </p>
 
 <?php notice($msg === '' ? '' : $msg, $tone); ?>
@@ -195,8 +197,118 @@ $table($pages, 'Pages');
 
 if (!$rows) {
     notice('<strong>Nothing watched yet.</strong> Paste the first Page or Group link above — '
-         . 'rival Pages, dealer groups, trade communities, anything on facebook.com.', 'info');
+         . 'rival Pages, dealer groups, trade communities, anything on facebook.com. '
+         . 'Importing a rival-posts CSV below fills this list by itself.', 'info');
 }
+
+/* ------------------------------------------------------------
+   The posts themselves: what the Fanpage Karma / Metricool
+   imports brought in. They live in sl_content under each rival's
+   FACEBOOK channel (the same rows Competitor posts ranks); this
+   page shows them next to the watchlist because this is where
+   Facebook rivals are watched.
+   ------------------------------------------------------------ */
+$fbPosts = []; $fbAgg = null; $fbTop = null; $fol = [];
+try {
+    $rivalFb = "FROM sl_content ct
+                JOIN sl_channel c ON c.id = ct.channel_id
+                JOIN sl_brand b   ON b.id = c.brand_id
+               WHERE ct.platform = 'FACEBOOK' AND b.kind = 'COMPETITOR'
+                 AND b.status = 'ACTIVE' AND ct.ext_id NOT LIKE 'demo%'";
+    $fbPosts = Db::rows("SELECT ct.published_at, ct.title, ct.permalink, b.name AS brand $rivalFb
+                          ORDER BY ct.published_at DESC LIMIT 40");
+    $fbAgg = Db::row("SELECT COUNT(*) n, COUNT(DISTINCT b.id) rivals, MAX(ct.published_at) latest
+                      $rivalFb AND ct.published_at >= CURDATE() - INTERVAL 30 DAY");
+    $fbTop = Db::row("SELECT b.name, COUNT(*) n $rivalFb
+                       AND ct.published_at >= CURDATE() - INTERVAL 30 DAY
+                      GROUP BY b.id, b.name ORDER BY n DESC LIMIT 1");
+    $fol = Db::rows(
+        "SELECT b.name, s.followers, s.snap_date,
+                (SELECT s2.followers FROM sl_channel_snapshot s2
+                  WHERE s2.channel_id = s.channel_id
+                    AND s2.snap_date <= s.snap_date - INTERVAL 28 DAY
+                  ORDER BY s2.snap_date DESC LIMIT 1) AS was
+           FROM sl_channel_snapshot s
+           JOIN sl_channel c ON c.id = s.channel_id
+           JOIN sl_brand b   ON b.id = c.brand_id
+          WHERE c.platform = 'FACEBOOK' AND b.kind = 'COMPETITOR' AND s.followers IS NOT NULL
+            AND s.snap_date = (SELECT MAX(s3.snap_date) FROM sl_channel_snapshot s3
+                                WHERE s3.channel_id = s.channel_id)
+          ORDER BY s.followers DESC LIMIT 12");
+} catch (Throwable) {}
+
+// The interaction rate rides inside the title ("… · interaction 5.69%");
+// pull it back out so it can be its own column.
+$rateOf = static function (string $title): array {
+    if (preg_match('~^(.*?)(?:\s*·\s*)?interaction\s+([\d.]+%)\s*$~us', $title, $m)) {
+        return [trim($m[1]), $m[2]];
+    }
+    return [trim($title), ''];
+};
+?>
+
+<?php if ($fbPosts || ($fbAgg && (int)$fbAgg['n'] > 0)): ?>
+  <div class="grid g4" style="margin:18px 0 0">
+    <?php
+    kpi('Rival FB posts · 30 days', num((int)($fbAgg['n'] ?? 0)), '',
+        (int)($fbAgg['rivals'] ?? 0) . ' rival Page(s) published');
+    kpi('Most active rival', $fbTop ? e((string)$fbTop['name']) : '—', '',
+        $fbTop ? num((int)$fbTop['n']) . ' post(s) in 30 days' : 'nothing imported this month');
+    kpi('Latest post on file', ($fbAgg && $fbAgg['latest']) ? e(date('M j', strtotime((string)$fbAgg['latest']))) : '—', '',
+        'newest rival Facebook post imported');
+    kpi('Pages with follower history', (string)count($fol), '',
+        'daily snapshots from the imports and the hourly sweep');
+    ?>
+  </div>
+
+  <?php card_open('Rival Facebook posts', 'brought in by the Fanpage Karma / Metricool imports — full ranking on <a href="competitor-posts.php?platform%5B%5D=FACEBOOK">Competitor posts</a>'); ?>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr>
+          <th>Published</th><th>Rival</th><th>Post</th><th class="n">Interaction</th><th></th>
+        </tr></thead>
+        <tbody>
+        <?php foreach ($fbPosts as $p): [$pt, $pr] = $rateOf((string)$p['title']); ?>
+          <tr>
+            <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M, H:i', strtotime((string)$p['published_at']))) ?></td>
+            <td style="font-size:12px"><strong><?= e((string)$p['brand']) ?></strong></td>
+            <td style="max-width:52ch"><?= e(mb_substr($pt !== '' ? $pt : '(photo / video post)', 0, 140)) ?></td>
+            <td class="n"><?= $pr !== '' ? e($pr) : '—' ?></td>
+            <td><?php if ((string)$p['permalink'] !== ''): ?><a href="<?= e((string)$p['permalink']) ?>" target="_blank" rel="noopener">Open ↗</a><?php endif; ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php card_close(); ?>
+
+  <?php if ($fol): ?>
+  <?php card_open('Rival Page followers', 'latest figure per Page, with the ~4-week change where history exists'); ?>
+    <table class="tbl">
+      <thead><tr><th>Rival Page</th><th class="n">Followers</th><th class="n">vs ~4 weeks ago</th><th>As of</th></tr></thead>
+      <tbody>
+      <?php foreach ($fol as $r): $d = $r['was'] !== null ? (int)$r['followers'] - (int)$r['was'] : null; ?>
+        <tr>
+          <td><strong><?= e((string)$r['name']) ?></strong></td>
+          <td class="n"><?= num((int)$r['followers']) ?></td>
+          <td class="n"><?= $d === null ? '<span class="muted">no history yet</span>'
+                : (($d >= 0 ? '+' : '−') . num(abs($d))) ?></td>
+          <td class="muted" style="font-size:11.5px"><?= e(date('M j', strtotime((string)$r['snap_date']))) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php card_close(); ?>
+  <?php endif; ?>
+
+<?php else: ?>
+  <?php notice('<strong>No rival Facebook posts on file yet.</strong> They arrive through the '
+      . 'import below (or the scheduled morning courier): export the competitor dashboard from '
+      . 'Fanpage Karma or Metricool as CSV and upload the post files. Each import also adds the '
+      . 'rival Pages to the watchlist above automatically.', 'info'); ?>
+<?php endif; ?>
+
+<?php
 
 /* The human half of group monitoring. Meta retired the Groups API in
    2024, so for group POSTS a member's eyes are the only collector
@@ -258,16 +370,17 @@ catch (Throwable) {}
 <?php endif; ?>
 
 <details class="post" style="padding:14px 16px;margin:18px 0 0">
-  <summary style="cursor:pointer;font-weight:600">Import rival posts from Fanpage Karma</summary>
+  <summary style="cursor:pointer;font-weight:600">Import rival posts from Fanpage Karma or Metricool</summary>
   <p class="muted" style="font-size:11.5px;margin:8px 0 10px">
     The free Fanpage Karma account tracks rival Pages; its dashboard exports as CSV
     (Export → CSV, a zip of files). Unzip it and upload the post files here —
     <em>Best competitor posts</em>, <em>Weakest competitor posts</em>, or any file with a
-    Post-ID column. Rival Facebook posts then appear under
-    <a href="competitor-posts.php">Competitor posts</a>, next to the same rivals' YouTube
-    videos, with the interaction rate carried in the title. Re-uploading the same file is
-    safe — posts converge on their id. A weekly two-minute habit until Meta's PPCA approval
-    makes it automatic.
+    Post-ID column. Metricool's competitor CSV export is understood too. Rival Facebook posts
+    then appear in the list above and under <a href="competitor-posts.php">Competitor posts</a>,
+    next to the same rivals' YouTube videos, with the interaction rate carried in the title;
+    each import also puts the rival Pages on the watchlist automatically. Re-uploading the
+    same file is safe — posts converge on their id. A weekly two-minute habit until Meta's
+    PPCA approval makes it automatic.
   </p>
   <form method="post" enctype="multipart/form-data" class="toolbar" style="margin:0;gap:8px">
     <input type="hidden" name="_t" value="<?= e(Auth::token()) ?>">

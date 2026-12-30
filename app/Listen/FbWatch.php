@@ -309,15 +309,18 @@ final class FbWatch
        ============================================================ */
 
     /**
-     * One CSV from a Fanpage Karma dashboard export (semicolon
-     * separated: Date;Profile;Message;Post interaction rate;
-     * Profile-ID;Post-ID;Link;Image Link). Rival posts land in
-     * sl_content under the rival brand's FACEBOOK channel, so the
-     * Competitor posts screen shows them next to the same rivals'
-     * YouTube videos. The interaction rate rides in the title, since
-     * a rate is what the export carries and honesty beats a guessed
-     * count. Re-importing the same file converges: Post-ID is the
-     * identity.
+     * One CSV from a rival-tracking tool's export. Fanpage Karma's
+     * dashboard export is the reference shape (semicolon separated:
+     * Date;Profile;Message;Post interaction rate;Profile-ID;Post-ID;
+     * Link;Image Link), and Metricool's competitor export is accepted
+     * too: the delimiter is sniffed and the headers are matched by
+     * meaning, not by exact spelling. Rival posts land in sl_content
+     * under the rival brand's FACEBOOK channel, so the Competitor
+     * posts screen and the FB watchlist show them next to the same
+     * rivals' YouTube videos. The interaction rate rides in the
+     * title, since a rate is what the export carries and honesty
+     * beats a guessed count. Re-importing the same file converges:
+     * Post-ID is the identity.
      *
      * @return array{posts:int, skipped:int, unmatched:string[]}
      */
@@ -333,8 +336,13 @@ final class FbWatch
         fwrite($fh, $csv);
         rewind($fh);
 
-        $head = fgetcsv($fh, 0, ';', '"', '\\');
-        $idx = array_flip(array_map('trim', (array)$head));
+        // FPK speaks in semicolons, Metricool in commas: whichever
+        // appears more in the header line is the file's delimiter.
+        $headLine = strtok($csv, "\r\n") ?: '';
+        $delim = substr_count($headLine, ';') >= substr_count($headLine, ',') ? ';' : ',';
+
+        $head = fgetcsv($fh, 0, $delim, '"', '\\');
+        $idx = self::mapHeaders((array)$head);
 
         // The Overview tab exports per-rival FIGURES rather than
         // posts: "Followers by profile" carries each Page's follower
@@ -342,41 +350,46 @@ final class FbWatch
         // become daily snapshots, so the Competitors screens grow
         // rival Facebook trend lines.
         if (isset($idx['Follower'], $idx['Profile-ID']) && !isset($idx['Post-ID'])) {
-            return self::importFpkFollowers($fh, $idx);
+            return self::importFpkFollowers($fh, $idx, $delim);
         }
 
-        foreach (['Date', 'Profile', 'Message', 'Post-ID', 'Link'] as $need) {
-            if (!isset($idx[$need])) {
-                fclose($fh);
-                $out['unmatched'][] = "Skipped a file that is neither a post export nor a followers chart.";
-                return $out;
-            }
+        // A post file needs when, who, what -- and at least one of a
+        // post id or a link to serve as the row's identity.
+        if (!isset($idx['Date'], $idx['Profile'], $idx['Message'])
+            || (!isset($idx['Post-ID']) && !isset($idx['Link']))) {
+            fclose($fh);
+            $out['unmatched'][] = "Skipped a file that is neither a post export nor a followers chart.";
+            return $out;
         }
 
         $norm = static fn(string $s): string =>
             (string)preg_replace('/[^a-z0-9]+/', '', mb_strtolower($s));
         $brandCache = [];
+        $watched = [];
         $unmatched = [];
 
-        while (($c = fgetcsv($fh, 0, ';', '"', '\\')) !== false) {
+        while (($c = fgetcsv($fh, 0, $delim, '"', '\\')) !== false) {
             if ($c === [null] || count($c) < 3) continue;
             $profile = trim((string)($c[$idx['Profile']] ?? ''));
-            $postId  = trim((string)($c[$idx['Post-ID']] ?? ''));
+            $postId  = isset($idx['Post-ID']) ? trim((string)($c[$idx['Post-ID']] ?? '')) : '';
+            $link    = isset($idx['Link']) ? trim((string)($c[$idx['Link']] ?? '')) : '';
+            if ($postId === '' && $link !== '') $postId = 'fb_' . md5($link);
             if ($profile === '' || $postId === '') { $out['skipped']++; continue; }
 
             if (!array_key_exists($profile, $brandCache)) {
-                $b = Db::row("SELECT id FROM sl_brand WHERE name = ?", [$profile]);
+                $b = Db::row("SELECT id, kind FROM sl_brand WHERE name = ?", [$profile]);
                 if (!$b) {
-                    foreach (Db::rows("SELECT id, name FROM sl_brand") as $r) {
+                    foreach (Db::rows("SELECT id, name, kind FROM sl_brand") as $r) {
                         if ($norm((string)$r['name']) === $norm($profile)) { $b = $r; break; }
                     }
                 }
-                $brandCache[$profile] = $b ? (int)$b['id'] : 0;
+                $brandCache[$profile] = $b ? ['id' => (int)$b['id'], 'kind' => (string)$b['kind']] : null;
             }
-            if ($brandCache[$profile] === 0) {
+            if ($brandCache[$profile] === null) {
                 $unmatched[$profile] = true; $out['skipped']++; continue;
             }
-            $brandId = $brandCache[$profile];
+            $brandId = $brandCache[$profile]['id'];
+            $isRival = $brandCache[$profile]['kind'] === 'COMPETITOR';
 
             $chId = (int)Db::one("SELECT id FROM sl_channel WHERE brand_id = ? AND platform = 'FACEBOOK'",
                 [$brandId], 0);
@@ -387,19 +400,47 @@ final class FbWatch
                 $chId = (int)Db::one("SELECT LAST_INSERT_ID()");
             }
 
+            // The posts file carries the rival's true Page id too: a
+            // channel that never knew its id learns it here, and the
+            // Page joins the watchlist so the hourly sweep starts its
+            // follower/name history without anyone pasting a URL.
+            $pageId = isset($idx['Profile-ID']) ? trim((string)($c[$idx['Profile-ID']] ?? '')) : '';
+            if (ctype_digit($pageId)) {
+                Db::run("UPDATE sl_channel SET external_id = ?,
+                                url = IF(url='', CONCAT('https://www.facebook.com/', ?), url)
+                          WHERE id = ? AND external_id = ''", [$pageId, $pageId, $chId]);
+                if ($isRival && !isset($watched[$pageId])) {
+                    $watched[$pageId] = true;
+                    self::watchRival($profile, $pageId);
+                }
+            }
+
             // "12/16/26, 7:00 PM", with a narrow no-break space before
             // PM, because exports love invisible characters.
             $raw = str_replace(["\u{202F}", "\u{00A0}", ','], [' ', ' ', ''], (string)($c[$idx['Date']] ?? ''));
             $ts = strtotime($raw) ?: time();
 
             $msg  = (string)($c[$idx['Message']] ?? '');
-            $rate = trim((string)($c[$idx['Post interaction rate']] ?? ''));
-            // The export speaks in raw fractions (0.0569 = 5.69%).
+            $rate = isset($idx['Post interaction rate'])
+                  ? trim((string)($c[$idx['Post interaction rate']] ?? '')) : '';
+            // FPK speaks in raw fractions (0.0569 = 5.69%); Metricool
+            // in already-percent figures (5.69). Values at or under 1
+            // are fractions, anything above already percent.
             if ($rate !== '' && is_numeric($rate)) {
-                $rate = rtrim(rtrim(number_format((float)$rate * 100, 2), '0'), '.') . '%';
+                $v = (float)$rate;
+                if ($v <= 1) $v *= 100;
+                $rate = rtrim(rtrim(number_format($v, 2), '0'), '.') . '%';
             }
             $title = trim((string)strtok($msg, "\n"));
             if ($rate !== '') $title .= ($title !== '' ? '  ·  ' : '') . 'interaction ' . $rate;
+
+            // A row with no Link still gets a permalink when the
+            // Post-ID carries Facebook's native page_post shape --
+            // otherwise the demo filter on every competitor screen
+            // would hide a real, openable post.
+            if ($link === '' && preg_match('/^(\d+)_(\d+)$/', $postId, $pm)) {
+                $link = 'https://www.facebook.com/' . $pm[1] . '/posts/' . $pm[2];
+            }
 
             Db::run(
                 "INSERT INTO sl_content (channel_id, platform, ext_id, published_at, kind, title, body, permalink, lang)
@@ -408,13 +449,61 @@ final class FbWatch
                                          permalink = VALUES(permalink)",
                 [$chId, 'FACEBOOK', mb_substr($postId, 0, 160), date('Y-m-d H:i:s', $ts), 'post',
                  mb_substr($title, 0, 400), $msg,
-                 mb_substr(trim((string)($c[$idx['Link']] ?? '')), 0, 600),
+                 mb_substr($link, 0, 600),
                  preg_match('/\p{Bengali}/u', $msg) ? 'bn' : 'en']);
             $out['posts']++;
         }
         fclose($fh);
         $out['unmatched'] = array_keys($unmatched);
         return $out;
+    }
+
+    /**
+     * Headers matched by meaning: FPK's exact names stay themselves,
+     * Metricool's and other tools' spellings fold into the same
+     * canonical keys. Returns canonical name => column index.
+     */
+    private static function mapHeaders(array $head): array
+    {
+        $canon = [
+            'Date'          => ['date', 'published', 'published at', 'publication date', 'creation date'],
+            'Profile'       => ['profile', 'page', 'page name', 'profile name', 'account', 'account name'],
+            'Message'       => ['message', 'text', 'content', 'caption', 'post text'],
+            'Post-ID'       => ['post-id', 'post id', 'postid'],
+            'Link'          => ['link', 'url', 'post link', 'link to post', 'permalink', 'post url'],
+            'Post interaction rate' => ['post interaction rate', 'interaction rate', 'engagement rate'],
+            'Profile-ID'    => ['profile-id', 'profile id', 'page id', 'page-id'],
+            'Follower'      => ['follower', 'followers', 'fans'],
+            'Social network' => ['social network', 'network', 'platform'],
+        ];
+        $idx = [];
+        foreach ($head as $i => $h) {
+            $h = mb_strtolower(trim((string)$h));
+            foreach ($canon as $name => $aliases) {
+                if (!isset($idx[$name]) && in_array($h, $aliases, true)) { $idx[$name] = $i; break; }
+            }
+        }
+        return $idx;
+    }
+
+    /**
+     * A rival Page the import just identified joins the watchlist by
+     * itself -- the hourly sweep then keeps its public face and size
+     * history exactly as if someone had pasted the URL. A Page already
+     * on the list (by id, or added by hand under its username) is
+     * left alone.
+     */
+    private static function watchRival(string $name, string $pageId): void
+    {
+        if (!self::ready()) return;
+        $dup = Db::one(
+            "SELECT COUNT(*) FROM sl_watch WHERE kind = 'PAGE' AND (slug = ? OR external_id = ? OR name = ?)",
+            [$pageId, $pageId, $name], 0);
+        if ((int)$dup > 0) return;
+        Db::run(
+            "INSERT INTO sl_watch (kind, url, slug, external_id, name, added_by)
+             VALUES ('PAGE', ?, ?, ?, ?, 'rival-posts import')",
+            ['https://www.facebook.com/' . $pageId, $pageId, $pageId, mb_substr($name, 0, 300)]);
     }
 
     /**
@@ -425,25 +514,26 @@ final class FbWatch
      *
      * @param resource $fh positioned after the header row
      */
-    private static function importFpkFollowers($fh, array $idx): array
+    private static function importFpkFollowers($fh, array $idx, string $delim = ';'): array
     {
         $out = ['posts' => 0, 'followers' => 0, 'skipped' => 0, 'unmatched' => []];
         $norm = static fn(string $s): string =>
             (string)preg_replace('/[^a-z0-9]+/', '', mb_strtolower($s));
         $unmatched = [];
+        $watched = [];
 
-        while (($c = fgetcsv($fh, 0, ';', '"', '\\')) !== false) {
+        while (($c = fgetcsv($fh, 0, $delim, '"', '\\')) !== false) {
             $profile = trim((string)($c[$idx['Profile']] ?? ''));
-            $network = trim((string)($c[$idx['Social network']] ?? ''));
+            $network = isset($idx['Social network']) ? trim((string)($c[$idx['Social network']] ?? '')) : 'FACEBOOK';
             $value   = (string)($c[$idx['Follower']] ?? '');
             $pageId  = trim((string)($c[$idx['Profile-ID']] ?? ''));
             if ($profile === '' || strtoupper($network) !== 'FACEBOOK' || !is_numeric($value)) {
                 $out['skipped']++; continue;
             }
 
-            $b = Db::row("SELECT id FROM sl_brand WHERE name = ?", [$profile]);
+            $b = Db::row("SELECT id, kind FROM sl_brand WHERE name = ?", [$profile]);
             if (!$b) {
-                foreach (Db::rows("SELECT id, name FROM sl_brand") as $r) {
+                foreach (Db::rows("SELECT id, name, kind FROM sl_brand") as $r) {
                     if ($norm((string)$r['name']) === $norm($profile)) { $b = $r; break; }
                 }
             }
@@ -461,6 +551,10 @@ final class FbWatch
                 Db::run("UPDATE sl_channel SET external_id = ?,
                                 url = IF(url='', CONCAT('https://www.facebook.com/', ?), url)
                           WHERE id = ? AND external_id = ''", [$pageId, $pageId, $chId]);
+                if ((string)$b['kind'] === 'COMPETITOR' && !isset($watched[$pageId])) {
+                    $watched[$pageId] = true;
+                    self::watchRival($profile, $pageId);
+                }
             }
 
             Db::run("INSERT INTO sl_channel_snapshot (channel_id, snap_date, followers, source)

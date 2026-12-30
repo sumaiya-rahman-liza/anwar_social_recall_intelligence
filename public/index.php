@@ -266,4 +266,52 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
   </div>
 <?php card_close(); ?>
 
+<?php
+/* What the rivals just published -- the newest competitor posts in
+   this window, Facebook (from the Fanpage Karma / Metricool imports)
+   and YouTube alike, so rival activity is on the overview itself and
+   not only two screens deep. */
+$unit = (int)$f['unit'];
+$rivalPosts = Db::rows(
+    "SELECT ct.published_at, ct.title, ct.permalink, ct.platform, b.id AS brand_id, b.name AS brand
+       FROM sl_content ct
+       JOIN sl_channel c ON c.id = ct.channel_id
+       JOIN sl_brand b   ON b.id = c.brand_id
+      WHERE b.kind = 'COMPETITOR' AND b.status = 'ACTIVE' AND ct.ext_id NOT LIKE 'demo%'
+        AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
+        AND (? = 0 OR b.sbu_id = ? OR EXISTS (
+              SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+               WHERE bm.brand_id = b.id AND mk.sbu_id = ?))
+        AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)
+      ORDER BY ct.published_at DESC LIMIT 8",
+    [$f['from'], $f['to'], $unit, $unit, $unit, $unit, $unit]);
+
+if ($rivalPosts):
+    card_open('What the rivals just published',
+        'newest first · <a href="competitor-posts.php?' . e(fq($f)) . '">all competitor posts →</a>');
+    ?>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr><th>Published</th><th>Rival</th><th>Post</th><th>Platform</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($rivalPosts as $p): ?>
+          <tr>
+            <td class="muted" style="white-space:nowrap;font-size:11.5px"><?= e(date('d M', strtotime((string)$p['published_at']))) ?></td>
+            <td style="font-size:12px"><strong><?= e($bn($p['brand_id'], $p['brand'])) ?></strong></td>
+            <td style="max-width:52ch"><?= e(mb_substr((string)$p['title'], 0, 120)) ?></td>
+            <td style="font-size:11.5px"><?= e(ucwords(strtolower((string)$p['platform']))) ?></td>
+            <td><?php if ((string)$p['permalink'] !== ''): ?><a href="<?= e((string)$p['permalink']) ?>" target="_blank" rel="noopener">Open ↗</a><?php endif; ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="font-size:11.5px;margin:10px 0 0">
+      Facebook rows come from the rival-posts imports on the
+      <a href="watch.php">FB watchlist</a>; YouTube rows are collected directly.
+    </p>
+    <?php
+    card_close();
+endif; ?>
+
 <?php shell_foot();
