@@ -42,7 +42,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Anwar Social Recall</title>
 <link rel="icon" type="image/png" href="assets/anwar-logo.png">
-<link rel="stylesheet" href="assets/app.css?v=7">
+<link rel="stylesheet" href="assets/app.css?v=8">
 <script>(function(){ try { var s = localStorage.getItem('sl-theme'); if (s) document.documentElement.setAttribute('data-theme', s); } catch(e){} })();</script>
 </head>
 <body class="auth-body">
@@ -61,23 +61,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         all four business units.</p>
     </div>
 
-    <div class="auth__deck" aria-hidden="true">
-      <article class="auth__pcard auth__pcard--1">
-        <b>97.4%</b><span>Our share of engagement, this month</span>
-      </article>
-      <article class="auth__pcard auth__pcard--2">
-        <span>Posts by profile</span>
-        <div class="auth__pbars">
-          <i style="height:100%"></i><i style="height:40%"></i><i style="height:14%"></i>
-          <i style="height:62%"></i><i style="height:26%"></i>
-        </div>
-      </article>
-      <article class="auth__pcard auth__pcard--3">
-        <span class="auth__dot">AI</span>
-        <div><b style="font-size:15px">A rival just published</b>
-          <span>BSRM · 20 posts this window</span></div>
-      </article>
+    <div class="auth__slider" aria-hidden="true">
+      <div class="auth__slide auth__slide--1">
+        <article class="auth__pcard">
+          <span>Share of engagement — Anwar Ispat</span>
+          <div class="auth__ring" style="--p:97"><b>97%</b></div>
+        </article>
+      </div>
+      <div class="auth__slide auth__slide--2">
+        <article class="auth__pcard">
+          <span>Posts by profile, this week</span>
+          <div class="auth__pbars">
+            <i style="height:100%"></i><i style="height:40%"></i><i style="height:16%"></i>
+            <i style="height:62%"></i><i style="height:26%"></i>
+          </div>
+        </article>
+      </div>
+      <div class="auth__slide auth__slide--3">
+        <article class="auth__pcard">
+          <span>Rivals this week</span>
+          <div class="auth__feed">
+            <p><b>BSRM</b><span>20 posts · 4.3K eng</span></p>
+            <p><b>AKS</b><span>3 posts</span></p>
+            <p><b>KSRM</b><span>1 post</span></p>
+          </div>
+        </article>
+      </div>
     </div>
+    <div class="auth__dots" aria-hidden="true"><i></i><i></i><i></i></div>
   </section>
 
   <section class="auth__panel">

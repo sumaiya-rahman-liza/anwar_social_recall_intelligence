@@ -106,7 +106,12 @@ html, body { margin: 0; padding: 0; }
 body {
   font-family: var(--font);
   font-size: 13.5px; line-height: 1.5;
-  color: var(--ink); background: var(--surface-0);
+  color: var(--ink);
+  background:
+    radial-gradient(1100px 480px at 100% -6%, color-mix(in oklab, var(--accent) 9%, transparent), transparent 58%),
+    radial-gradient(900px 420px at -5% 4%, color-mix(in oklab, var(--series-3) 7%, transparent), transparent 56%),
+    var(--surface-0);
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
 a { color: var(--series-1); text-decoration: none; }
@@ -282,15 +287,23 @@ h1 { font-size: 20px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.015e
 
 /* ---------------- KPI tiles ---------------- */
 
-.kpi { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r);
-       padding: 14px 16px; box-shadow: var(--shadow-sm); transition: box-shadow .15s, transform .15s; }
-.kpi:hover { box-shadow: var(--shadow); transform: translateY(-1px); }
-.kpi__l { font-size: 11.5px; color: var(--ink-3); font-weight: 550; display: flex; align-items: center; gap: 7px; }
-.kpi__l::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none;
-                  background: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent); }
-.kpi__v { font-size: 26px; font-weight: 680; letter-spacing: -0.02em; margin-top: 5px;
+.kpi { --k: var(--accent); position: relative; overflow: hidden; border-radius: var(--r);
+       background: linear-gradient(165deg, color-mix(in oklab, var(--k) 11%, var(--surface-1)), var(--surface-1) 72%);
+       border: 1px solid color-mix(in oklab, var(--k) 22%, var(--line));
+       padding: 15px 16px 14px; box-shadow: var(--shadow-sm); transition: box-shadow .16s, transform .16s; }
+.kpi::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--k); }
+.kpi:hover { box-shadow: var(--shadow); transform: translateY(-2px); }
+/* Each tile in a row takes the next hue, so a KPI strip reads in colour. */
+.grid > .kpi:nth-child(4n+1) { --k: var(--series-1); }
+.grid > .kpi:nth-child(4n+2) { --k: var(--series-3); }
+.grid > .kpi:nth-child(4n+3) { --k: var(--series-4); }
+.grid > .kpi:nth-child(4n+4) { --k: var(--series-5); }
+.kpi__l { font-size: 11.5px; color: var(--ink-2); font-weight: 560; display: flex; align-items: center; gap: 7px; }
+.kpi__l::before { content: ''; width: 8px; height: 8px; border-radius: 50%; flex: none;
+                  background: var(--k); box-shadow: 0 0 0 3px color-mix(in oklab, var(--k) 20%, transparent); }
+.kpi__v { font-size: 26px; font-weight: 680; letter-spacing: -0.02em; margin-top: 7px; color: var(--ink);
           font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.kpi__n { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
+.kpi__n { font-size: 11.5px; color: var(--ink-3); margin-top: 7px; line-height: 1.4; }
 
 .chip { font-size: 10.5px; font-weight: 650; padding: 2px 6px; border-radius: 999px; white-space: nowrap; }
 .chip--up   { color: var(--good);     background: color-mix(in oklab, var(--good) 13%, transparent); }
@@ -629,6 +642,40 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .auth__dot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
   font-size: 11px; font-weight: 700; color: #3a2fb0; background: #fff; flex: none; }
 
+/* The brand panel's rotating slider: three preview charts that cross-fade
+   on a loop, like a landing page. Pure CSS, so no script runs behind the
+   sign-in. */
+.auth__slider { position: relative; z-index: 2; height: 158px; max-width: 342px; }
+.auth__slide { position: absolute; inset: 0; opacity: 0; animation: auth-cycle 13.5s infinite; }
+.auth__slide--1 { animation-delay: 0s; }
+.auth__slide--2 { animation-delay: 4.5s; }
+.auth__slide--3 { animation-delay: 9s; }
+.auth__slide .auth__pcard { animation: none; height: 100%; }
+@keyframes auth-cycle {
+  0%   { opacity: 0; transform: translateY(14px) scale(.98); }
+  4%   { opacity: 1; transform: none; }
+  27%  { opacity: 1; transform: none; }
+  33%  { opacity: 0; transform: translateY(-12px) scale(.98); }
+  100% { opacity: 0; transform: translateY(14px) scale(.98); }
+}
+.auth__ring { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center;
+  margin: 8px auto 0; position: relative;
+  background: conic-gradient(#fff 0 calc(var(--p) * 1%), rgba(255, 255, 255, .22) 0); }
+.auth__ring::after { content: ''; position: absolute; inset: 11px; border-radius: 50%; background: #4a39c9; }
+.auth__ring b { position: relative; z-index: 1; font-size: 20px; font-weight: 740; }
+.auth__feed { margin-top: 9px; display: grid; gap: 7px; }
+.auth__feed p { margin: 0; font-size: 12px; color: rgba(255, 255, 255, .9);
+  display: flex; justify-content: space-between; gap: 10px; }
+.auth__feed b { font-weight: 650; }
+.auth__dots { display: flex; gap: 7px; margin-top: 14px; }
+.auth__dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .34);
+  animation: auth-dot 13.5s infinite; }
+.auth__dots i:nth-child(1) { animation-delay: 0s; }
+.auth__dots i:nth-child(2) { animation-delay: 4.5s; }
+.auth__dots i:nth-child(3) { animation-delay: 9s; }
+@keyframes auth-dot { 0%, 33%, 100% { background: rgba(255, 255, 255, .34); width: 7px; }
+                      5%, 26% { background: #fff; width: 18px; border-radius: 4px; } }
+
 @keyframes auth-slide { from { opacity: 0; transform: translateX(28px) translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes auth-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
 @keyframes auth-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -658,7 +705,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 }
 @media (prefers-reduced-motion: reduce) {
   .auth__brand, .auth__pcard, .auth__pbars i, .auth__brandtop,
-  .auth__title, .auth__sub, .auth__form { animation: none; }
+  .auth__title, .auth__sub, .auth__form, .auth__dots i { animation: none; }
+  .auth__slide { animation: none; opacity: 0; }
+  .auth__slide--1 { opacity: 1; }
 }
 
 /* ---------------- responsive ---------------- */
