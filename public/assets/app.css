@@ -268,15 +268,21 @@ h1 { font-size: 20px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.015e
 .g-2-1 { grid-template-columns: 2fr 1fr; }
 @media (max-width: 1100px) { .g-2-1 { grid-template-columns: 1fr; } }
 
-.card { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r);
-        padding: 16px 18px 18px; margin-bottom: 14px; min-width: 0; box-shadow: var(--shadow-sm); }
+.card { --k: var(--accent); background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r);
+        padding: 16px 18px 18px; margin-bottom: 14px; min-width: 0;
+        box-shadow: inset 0 3px 0 color-mix(in oklab, var(--k) 72%, transparent), var(--shadow-sm); }
 .grid > .card { margin-bottom: 0; }
+/* Each card takes a hue, so the whole page reads in colour, not just the
+   KPI strip. Standalone full-width cards keep the brand indigo. */
+.grid > .card:nth-child(3n+1) { --k: var(--series-1); }
+.grid > .card:nth-child(3n+2) { --k: var(--series-3); }
+.grid > .card:nth-child(3n+3) { --k: var(--series-7); }
 .card__h { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 13px; }
 .card__h h2 { font-size: 14px; font-weight: 640; margin: 0; display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
-/* A short accent tick in place of the old empty square (which read as an
-   unchecked checkbox). It gives each card a quiet brand anchor. */
+/* A short accent tick in the card's hue, in place of the old empty square
+   (which read as an unchecked checkbox). */
 .card__h h2::before { content: ''; width: 4px; height: 15px; border-radius: 3px; flex: none;
-                      background: var(--accent); }
+                      background: var(--k); }
 .card__hint { font-size: 11.5px; color: var(--ink-3); text-align: right; }
 
 /* a strip of small stats under a card title */
