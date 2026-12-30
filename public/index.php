@@ -267,11 +267,68 @@ echo '<p style="display:flex;gap:8px;align-items:center;margin:0 0 10px">'
 <?php card_close(); ?>
 
 <?php
+/* The analytics scoreboard, in miniature, on the dashboard itself --
+   the Fanpage-Karma-style "by profile" bars, unit-scoped, with the full
+   board (followers, posts, engagement, engagement-per-post, the table)
+   one click away. */
+$unit = (int)$f['unit'];
+$boardSql = "(? = 0 OR b.sbu_id = ? OR EXISTS (
+               SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+                WHERE bm.brand_id = b.id AND mk.sbu_id = ?))
+             AND (? = 0 OR c.sbu_id IS NULL OR c.sbu_id = ?)";
+$boardArgs = [$unit, $unit, $unit, $unit, $unit];
+
+$boardPosts = Db::rows(
+    "SELECT b.id, b.name, b.kind, COUNT(DISTINCT ct.id) posts
+       FROM sl_content ct
+       JOIN sl_channel c ON c.id = ct.channel_id
+       JOIN sl_brand b   ON b.id = c.brand_id
+      WHERE b.status = 'ACTIVE' AND ct.permalink <> ''
+        AND ct.published_at >= ? AND ct.published_at < (? + INTERVAL 1 DAY)
+        AND $boardSql
+      GROUP BY b.id, b.name, b.kind
+      HAVING posts > 0
+      ORDER BY posts DESC LIMIT 8",
+    array_merge([$f['from'], $f['to']], $boardArgs));
+
+$boardFol = Db::rows(
+    "SELECT b.id, b.name, b.kind, s.followers
+       FROM sl_brand b
+       JOIN sl_channel c ON c.brand_id = b.id AND c.platform = 'FACEBOOK'
+       JOIN sl_channel_snapshot s ON s.channel_id = c.id
+            AND s.snap_date = (SELECT MAX(s2.snap_date) FROM sl_channel_snapshot s2
+                                WHERE s2.channel_id = c.id AND s2.followers IS NOT NULL)
+      WHERE b.status = 'ACTIVE' AND s.followers IS NOT NULL AND $boardSql
+      ORDER BY s.followers DESC LIMIT 8",
+    $boardArgs);
+
+$boardBar = static fn($r, $k) => ['label' => $bn($r['id'], $r['name']),
+    'value' => (float)($r[$k] ?? 0), 'is_own' => $r['kind'] === 'OWN', 'href' => 'brand.php?id=' . (int)$r['id']];
+
+if ($boardPosts || $boardFol):
+    card_open('Analytics board', 'ours vs the field in ' . e(Unit::name())
+        . ' · <a href="social-board.php?' . e(fq($f)) . '">open the full board →</a>');
+    echo '<div class="grid g2" style="margin:0">';
+    echo   '<div><p class="muted" style="font-size:11px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.05em">Posts by profile</p>'
+         . '<div class="board-animate">'
+         . Chart::rankBars(array_map(static fn($r) => $boardBar($r, 'posts'), $boardPosts),
+                ['empty' => 'Nobody we can see published in this period.'])
+         . '</div></div>';
+    echo   '<div><p class="muted" style="font-size:11px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.05em">Followers by profile</p>'
+         . '<div class="board-animate">'
+         . Chart::rankBars(array_map(static fn($r) => $boardBar($r, 'followers'), $boardFol),
+                ['empty' => 'No follower figures on file for this unit yet.'])
+         . '</div></div>';
+    echo '</div>';
+    card_close();
+endif;
+?>
+
+<?php
 /* What the rivals just published -- the newest competitor posts in
    this window, Facebook (from the Fanpage Karma / Metricool imports)
    and YouTube alike, so rival activity is on the overview itself and
    not only two screens deep. */
-$unit = (int)$f['unit'];
 $rivalPosts = Db::rows(
     "SELECT ct.published_at, ct.title, ct.permalink, ct.platform, b.id AS brand_id, b.name AS brand
        FROM sl_content ct
