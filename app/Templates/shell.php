@@ -364,7 +364,7 @@ function shell_head(string $title, string $active, array $crumbs = []): void
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= e($title) ?> · Anwar Social Recall</title>
 <link rel="icon" type="image/png" href="assets/anwar-logo.png">
-<link rel="stylesheet" href="assets/app.css?v=6">
+<link rel="stylesheet" href="assets/app.css?v=7">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
