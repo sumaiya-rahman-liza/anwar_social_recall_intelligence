@@ -362,9 +362,9 @@ function shell_head(string $title, string $active, array $crumbs = []): void
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= e($title) ?> · Anwar Social Listening</title>
+<title><?= e($title) ?> · Anwar Social Recall</title>
 <link rel="icon" type="image/png" href="assets/anwar-logo.png">
-<link rel="stylesheet" href="assets/app.css?v=5">
+<link rel="stylesheet" href="assets/app.css?v=6">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -374,7 +374,7 @@ function shell_head(string $title, string $active, array $crumbs = []): void
              mode. The caption keeps saying what THIS portal is --
              the logo says whose it is. */ ?>
     <img class="side__logo" src="assets/anwar-logo.png" alt="Anwar Group">
-    <span class="side__name" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase">Social <strong>Listening</strong></span>
+    <span class="side__name" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase">Social <strong>Recall</strong></span>
   </div>
   <nav class="side__nav">
     <?php foreach (SL_NAV as $group => $items): ?>
