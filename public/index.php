@@ -311,12 +311,12 @@ if ($boardPosts || $boardFol):
     echo '<div class="grid g2" style="margin:0">';
     echo   '<div><p class="muted" style="font-size:11px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.05em">Posts by profile</p>'
          . '<div class="board-animate">'
-         . Chart::rankBars(array_map(static fn($r) => $boardBar($r, 'posts'), $boardPosts),
+         . Chart::profileColumns(array_map(static fn($r) => $boardBar($r, 'posts'), $boardPosts),
                 ['empty' => 'Nobody we can see published in this period.'])
          . '</div></div>';
     echo   '<div><p class="muted" style="font-size:11px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.05em">Followers by profile</p>'
          . '<div class="board-animate">'
-         . Chart::rankBars(array_map(static fn($r) => $boardBar($r, 'followers'), $boardFol),
+         . Chart::profileColumns(array_map(static fn($r) => $boardBar($r, 'followers'), $boardFol),
                 ['empty' => 'No follower figures on file for this unit yet.'])
          . '</div></div>';
     echo '</div>';

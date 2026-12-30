@@ -351,6 +351,78 @@ final class Chart
         return $out . '</ul>';
     }
 
+    /**
+     * Profile columns -- the Fanpage-Karma look: one vertical bar per
+     * brand, a Y-axis with gridlines, and a round initials badge sitting
+     * on top of each bar where the dashboard it mirrors puts the page's
+     * logo. We hold no reliable logo for a rival (Facebook walls the
+     * fetch, and an export's image link is a signed URL that expires),
+     * so a coloured badge of the brand's initials stands in -- it never
+     * breaks and reads the same in a print-out. Ours takes series-1; the
+     * rivals each take the next hue, because this chart exists to compare
+     * named brands. Bars grow from the baseline when wrapped in
+     * `.board-animate`.
+     *
+     * @param array $rows each: label, value, is_own?, colour?
+     */
+    public static function profileColumns(array $rows, array $opt = []): string
+    {
+        $rows = array_values($rows);
+        if (!$rows) return self::empty($opt['empty'] ?? 'No data for this period.');
+        $max = 0.0;
+        foreach ($rows as $r) $max = max($max, (float)($r['value'] ?? 0));
+        if ($max <= 0) return self::empty($opt['empty'] ?? 'No data for this period.');
+
+        $fmt = $opt['format'] ?? 'num';
+        $h   = (int)($opt['height'] ?? 190);
+        $lab = static fn(float $v): string => $fmt === 'pct' ? rtrim(rtrim(number_format($v, 1), '0'), '.') . '%' : self::n($v);
+
+        // Four gridlines, bottom (0) to top (max), labelled on the left.
+        $grid = '';
+        for ($g = 0; $g <= 4; $g++) {
+            $frac = $g / 4;
+            $grid .= '<span class="pchart__gl" style="bottom:' . round($frac * 100, 2) . '%">'
+                   . '<i>' . self::esc($lab($max * $frac)) . '</i></span>';
+        }
+
+        $cols = '';
+        $rivalHue = 1;
+        foreach ($rows as $r) {
+            $v    = max(0.0, (float)($r['value'] ?? 0));
+            $own  = !empty($r['is_own']);
+            $col  = $r['colour'] ?? ($own ? self::SERIES[0] : self::colour($rivalHue++));
+            $pct  = round(100 * $v / $max, 2);
+            $name = (string)$r['label'];
+            $cap  = self::esc($lab($v));
+            $cell = '<span class="pcols__bar" style="height:' . $pct . '%;background:' . $col . '" '
+                  . 'title="' . self::esc($name . ': ' . $lab($v)) . '">'
+                  . '<span class="pcols__cap"><b>' . $cap . '</b>'
+                  . '<span class="pcols__badge" style="background:' . $col . '">' . self::esc(self::initials($name)) . '</span>'
+                  . '</span></span>';
+            $cols .= '<span class="pcols__col' . ($own ? ' is-own' : '') . '">'
+                   . '<span class="pcols__track">' . $cell . '</span>'
+                   . '<span class="pcols__name" title="' . self::esc($name) . '">' . self::esc($name) . '</span>'
+                   . '</span>';
+        }
+
+        return '<div class="pchart" style="--pcols-h:' . $h . 'px">'
+             . '<span class="pchart__grid">' . $grid . '</span>'
+             . '<span class="pcols">' . $cols . '</span></div>';
+    }
+
+    /** Up to two letters for a badge: initials of the first two words,
+     *  or the first two letters of a one-word name. Parenthetical tails
+     *  like "(NPOLY)" are dropped first. */
+    private static function initials(string $name): string
+    {
+        $name = trim((string)preg_replace('/\(.*?\)/u', '', $name));
+        $parts = preg_split('/\s+/u', $name) ?: [];
+        if (count($parts) >= 2 && $parts[0] !== '' && $parts[1] !== '') {
+            return mb_strtoupper(mb_substr($parts[0], 0, 1) . mb_substr($parts[1], 0, 1));
+        }
+        return mb_strtoupper(mb_substr($name, 0, 2));
+    }
+
     /* ============================================================
        VERTICAL STACKED COLUMNS -- topics by engagement
        ============================================================ */

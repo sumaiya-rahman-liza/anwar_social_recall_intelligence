@@ -137,7 +137,7 @@ shell_head('Analytics board', 'social-board.php', ['Social · Monitor']);
 <div class="grid g2">
   <?php card_open('Followers by profile', 'each page’s own public figure, newest on file'); ?>
     <div class="board-animate">
-      <?= Chart::rankBars(array_map(static fn($r) => $barRow($r, 'followers'), $folRows),
+      <?= Chart::profileColumns(array_map(static fn($r) => $barRow($r, 'followers'), array_slice($folRows, 0, 9)),
           ['empty' => 'No follower figures for this unit yet — they arrive with the Fanpage Karma import and the hourly FB watch sweep.']) ?>
     </div>
     <p class="muted" style="font-size:11.5px;margin:10px 0 0">
@@ -148,7 +148,7 @@ shell_head('Analytics board', 'social-board.php', ['Social · Monitor']);
 
   <?php card_open('Posts by profile', 'how much each brand published, this window'); ?>
     <div class="board-animate">
-      <?= Chart::rankBars(array_map(static fn($r) => $barRow($r, 'posts'), $sortBy($brands, 'posts')),
+      <?= Chart::profileColumns(array_map(static fn($r) => $barRow($r, 'posts'), array_slice($sortBy($brands, 'posts'), 0, 9)),
           ['empty' => 'Nobody we can see published in this period.']) ?>
     </div>
   <?php card_close(); ?>
@@ -157,14 +157,14 @@ shell_head('Analytics board', 'social-board.php', ['Social · Monitor']);
 <div class="grid g2">
   <?php card_open('Engagement by profile', 'reactions + comments + shares, measured'); ?>
     <div class="board-animate">
-      <?= Chart::rankBars(array_map(static fn($r) => $barRow($r, 'engagement'), $sortBy($brands, 'engagement')),
+      <?= Chart::profileColumns(array_map(static fn($r) => $barRow($r, 'engagement'), array_slice($sortBy($brands, 'engagement'), 0, 9)),
           ['empty' => 'No measured engagement in this period.']) ?>
     </div>
   <?php card_close(); ?>
 
   <?php card_open('Engagement per post', 'who earns most from each thing they publish'); ?>
     <div class="board-animate">
-      <?= Chart::rankBars(array_map(static fn($r) => $barRow($r, 'avg'), $sortBy($withAvg, 'avg')),
+      <?= Chart::profileColumns(array_map(static fn($r) => $barRow($r, 'avg'), array_slice($sortBy($withAvg, 'avg'), 0, 9)),
           ['empty' => 'No measured engagement in this period.']) ?>
     </div>
     <p class="muted" style="font-size:11.5px;margin:10px 0 0">

@@ -353,8 +353,37 @@ h1 { font-size: 20px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.015e
 @keyframes board-grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 .board-animate .hbars__seg { transform-origin: left center;
     animation: board-grow-x .85s cubic-bezier(.22, 1, .36, 1) both; }
-.board-animate .cols__seg { transform-origin: center bottom;
+.board-animate .cols__seg,
+.board-animate .pcols__bar { transform-origin: center bottom;
     animation: board-grow-y .85s cubic-bezier(.22, 1, .36, 1) both; }
+.board-animate .pcols__col:nth-child(2) .pcols__bar { animation-delay: .06s; }
+.board-animate .pcols__col:nth-child(3) .pcols__bar { animation-delay: .12s; }
+.board-animate .pcols__col:nth-child(4) .pcols__bar { animation-delay: .18s; }
+.board-animate .pcols__col:nth-child(5) .pcols__bar { animation-delay: .24s; }
+.board-animate .pcols__col:nth-child(6) .pcols__bar { animation-delay: .30s; }
+.board-animate .pcols__col:nth-child(n+7) .pcols__bar { animation-delay: .36s; }
+
+/* The Fanpage-Karma-style vertical bars: a Y-axis of gridlines, one
+   coloured bar per brand, and a round initials badge on the bar's top. */
+.pchart { position: relative; padding: 34px 0 0 42px; }
+.pchart__grid { position: absolute; left: 42px; right: 4px; top: 34px; height: var(--pcols-h); display: block; }
+.pchart__gl { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.pchart__gl i { position: absolute; left: -40px; top: -7px; width: 34px; text-align: right;
+    font-size: 10px; font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.pcols { position: relative; display: flex; align-items: flex-start; gap: 14px; }
+.pcols__col { flex: 1 1 0; min-width: 48px; display: flex; flex-direction: column; align-items: center; }
+.pcols__track { height: var(--pcols-h); width: 100%; max-width: 42px; display: flex; align-items: flex-end; }
+.pcols__bar { position: relative; width: 100%; min-height: 3px;
+    border-radius: var(--mark-end) var(--mark-end) 0 0; }
+.pcols__cap { position: absolute; left: 50%; top: 0; transform: translate(-50%, -100%);
+    display: flex; flex-direction: column; align-items: center; gap: 2px; padding-bottom: 3px; white-space: nowrap; }
+.pcols__cap b { font-size: 11px; font-weight: 640; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pcols__badge { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+    color: #fff; font-size: 9.5px; font-weight: 700; letter-spacing: .02em;
+    border: 2px solid var(--surface-1); box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
+.pcols__name { margin-top: 7px; font-size: 10.5px; line-height: 1.2; color: var(--ink-3);
+    text-align: center; max-width: 76px; overflow-wrap: anywhere; }
+.pcols__col.is-own .pcols__name { color: var(--ink); font-weight: 640; }
 .board-animate .hbars__row:nth-child(2) .hbars__seg { animation-delay: .06s; }
 .board-animate .hbars__row:nth-child(3) .hbars__seg { animation-delay: .12s; }
 .board-animate .hbars__row:nth-child(4) .hbars__seg { animation-delay: .18s; }
