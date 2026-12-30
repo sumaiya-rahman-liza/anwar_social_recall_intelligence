@@ -31,7 +31,13 @@ $satOf = static function (int $ts): string {
     return date('Y-m-d', $ts + (6 - $dow) * 86400);
 };
 $thisSat = $satOf(time());
-$end = $thisSat;
+// A week's numbers only exist after its Saturday 20:00 scrape, so the
+// report opens on the last COMPLETE week -- never an empty in-progress
+// one, which read as "nothing here". The current week stays reachable
+// with "Week after →".
+$end = time() >= strtotime($thisSat . ' 20:00')
+     ? $thisSat
+     : date('Y-m-d', strtotime($thisSat . ' -7 days'));
 if (!empty($_GET['w']) && ($ts = strtotime((string)$_GET['w'])) !== false) {
     $end = $satOf($ts);
     if ($end > $thisSat) $end = $thisSat;
