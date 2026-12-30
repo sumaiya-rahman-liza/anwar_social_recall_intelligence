@@ -411,7 +411,7 @@ final class FbWatch
                           WHERE id = ? AND external_id = ''", [$pageId, $pageId, $chId]);
                 if ($isRival && !isset($watched[$pageId])) {
                     $watched[$pageId] = true;
-                    self::watchRival($profile, $pageId);
+                    self::watchRival($profile, $pageId, self::brandUnit($brandId));
                 }
             }
 
@@ -493,17 +493,46 @@ final class FbWatch
      * on the list (by id, or added by hand under its username) is
      * left alone.
      */
-    private static function watchRival(string $name, string $pageId): void
+    private static function watchRival(string $name, string $pageId, ?int $sbuId = null): void
     {
         if (!self::ready()) return;
-        $dup = Db::one(
-            "SELECT COUNT(*) FROM sl_watch WHERE kind = 'PAGE' AND (slug = ? OR external_id = ? OR name = ?)",
-            [$pageId, $pageId, $name], 0);
-        if ((int)$dup > 0) return;
+        $existing = Db::row(
+            "SELECT id, sbu_id FROM sl_watch WHERE kind = 'PAGE'
+               AND (slug = ? OR external_id = ? OR name = ?) LIMIT 1",
+            [$pageId, $pageId, $name]);
+        if ($existing) {
+            // A rival watched before unit scoping existed was stored with
+            // a NULL sbu_id and so showed under every unit. Now that the
+            // import knows its unit, teach the old row -- re-importing is
+            // the repair, no migration needed.
+            if ($sbuId !== null && $existing['sbu_id'] === null) {
+                Db::run("UPDATE sl_watch SET sbu_id = ? WHERE id = ?", [$sbuId, (int)$existing['id']]);
+            }
+            return;
+        }
         Db::run(
-            "INSERT INTO sl_watch (kind, url, slug, external_id, name, added_by)
-             VALUES ('PAGE', ?, ?, ?, ?, 'rival-posts import')",
-            ['https://www.facebook.com/' . $pageId, $pageId, $pageId, mb_substr($name, 0, 300)]);
+            "INSERT INTO sl_watch (kind, url, slug, external_id, name, sbu_id, added_by)
+             VALUES ('PAGE', ?, ?, ?, ?, ?, 'rival-posts import')",
+            ['https://www.facebook.com/' . $pageId, $pageId, $pageId, mb_substr($name, 0, 300), $sbuId]);
+    }
+
+    /**
+     * Which unit a rival belongs to, so its auto-added watch row and its
+     * posts land under the right unit's screens. A competitor carries no
+     * sbu_id of its own (it is group-wide), so the unit is read from the
+     * market it fights in: Shah Cement competes in a Cement market, RFL in
+     * a Polymer one. Null when the brand is in no scoped market yet.
+     */
+    private static function brandUnit(int $brandId): ?int
+    {
+        $u = Db::one("SELECT sbu_id FROM sl_brand WHERE id = ? AND sbu_id IS NOT NULL", [$brandId]);
+        if ($u) return (int)$u;
+        $u = Db::one(
+            "SELECT mk.sbu_id FROM sl_brand_market bm
+               JOIN sl_market mk ON mk.id = bm.market_id
+              WHERE bm.brand_id = ? AND mk.sbu_id IS NOT NULL
+              ORDER BY mk.sbu_id LIMIT 1", [$brandId]);
+        return $u ? (int)$u : null;
     }
 
     /**
@@ -553,7 +582,7 @@ final class FbWatch
                           WHERE id = ? AND external_id = ''", [$pageId, $pageId, $chId]);
                 if ((string)$b['kind'] === 'COMPETITOR' && !isset($watched[$pageId])) {
                     $watched[$pageId] = true;
-                    self::watchRival($profile, $pageId);
+                    self::watchRival($profile, $pageId, self::brandUnit($brandId));
                 }
             }
 

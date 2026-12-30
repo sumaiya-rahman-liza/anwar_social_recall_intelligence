@@ -208,13 +208,25 @@ if (!$rows) {
    page shows them next to the watchlist because this is where
    Facebook rivals are watched.
    ------------------------------------------------------------ */
+// Unit scope, exactly as Competitor posts: a cement rival's Facebook
+// posts and follower history stay out of the Polymer unit's watch page.
+// $unit is Unit::id(), an int cast here, so it is safe to inline. Unit 0
+// (head office, all units) sees every rival.
+$u = (int)$unit;
+$uScope = $u === 0 ? '1=1'
+    : "((b.sbu_id = $u OR EXISTS (
+            SELECT 1 FROM sl_brand_market bm JOIN sl_market mk ON mk.id = bm.market_id
+             WHERE bm.brand_id = b.id AND mk.sbu_id = $u))
+        AND (c.sbu_id IS NULL OR c.sbu_id = $u))";
+
 $fbPosts = []; $fbAgg = null; $fbTop = null; $fol = [];
 try {
     $rivalFb = "FROM sl_content ct
                 JOIN sl_channel c ON c.id = ct.channel_id
                 JOIN sl_brand b   ON b.id = c.brand_id
                WHERE ct.platform = 'FACEBOOK' AND b.kind = 'COMPETITOR'
-                 AND b.status = 'ACTIVE' AND ct.ext_id NOT LIKE 'demo%'";
+                 AND b.status = 'ACTIVE' AND ct.ext_id NOT LIKE 'demo%'
+                 AND $uScope";
     $fbPosts = Db::rows("SELECT ct.published_at, ct.title, ct.permalink, b.name AS brand $rivalFb
                           ORDER BY ct.published_at DESC LIMIT 40");
     $fbAgg = Db::row("SELECT COUNT(*) n, COUNT(DISTINCT b.id) rivals, MAX(ct.published_at) latest
@@ -232,6 +244,7 @@ try {
            JOIN sl_channel c ON c.id = s.channel_id
            JOIN sl_brand b   ON b.id = c.brand_id
           WHERE c.platform = 'FACEBOOK' AND b.kind = 'COMPETITOR' AND s.followers IS NOT NULL
+            AND $uScope
             AND s.snap_date = (SELECT MAX(s3.snap_date) FROM sl_channel_snapshot s3
                                 WHERE s3.channel_id = s.channel_id)
           ORDER BY s.followers DESC LIMIT 12");
